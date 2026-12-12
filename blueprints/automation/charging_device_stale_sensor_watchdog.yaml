@@ -1,0 +1,126 @@
+blueprint:
+  name: Charging device – stale-sensor watchdog
+  description: >-
+    The other half of the blind-charge cutoff. A device that has run completely flat
+    can't report its battery level, so a charge-limit automation waiting for "battery
+    below X%" never turns the charger on, and the device never boots. This watchdog
+    turns the charger **on** when the battery sensor has gone quiet at a low level and
+    the charger has been off for a while.
+
+
+    It does nothing while the **emergency lockout** (a safety fault) or the **blind-charge
+    latch** (a deliberate cut on a device HA can't see) is on, so it can never undo a
+    safety cut. The off-time requirement stops it fighting the cutoff in a loop.
+  domain: automation
+  author: Tammo32
+  source_url: https://github.com/Tammo32/ha-blueprints/blob/main/blueprints/automation/charging_device_stale_sensor_watchdog.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    device:
+      name: Device
+      icon: mdi:cellphone-charging
+      input:
+        device_name:
+          name: Device name
+          default: "Charging device"
+          selector:
+            text: {}
+        charger_switch:
+          name: Charger smart plug
+          selector:
+            entity:
+              domain: switch
+        battery_sensor:
+          name: Battery level sensor (%)
+          selector:
+            entity:
+              domain: sensor
+        latch_helper:
+          name: Blind-charge latch (input_boolean)
+          selector:
+            entity:
+              domain: input_boolean
+        lockout_helper:
+          name: Emergency lockout (input_boolean)
+          selector:
+            entity:
+              domain: input_boolean
+    settings:
+      name: Settings
+      icon: mdi:cog
+      collapsed: true
+      input:
+        low_level:
+          name: Only when the last known level is below
+          default: 40
+          selector:
+            number: { min: 5, max: 90, step: 1, unit_of_measurement: "%", mode: box }
+        stale_minutes:
+          name: Battery sensor quiet for at least
+          default: 25
+          selector:
+            number: { min: 5, max: 240, step: 1, unit_of_measurement: min, mode: box }
+        off_minutes:
+          name: Charger off for at least
+          description: Must be longer than the blind-charge cutoff's tick, so the two never oscillate.
+          default: 30
+          selector:
+            number: { min: 5, max: 240, step: 1, unit_of_measurement: min, mode: box }
+    notify:
+      name: Notifications
+      icon: mdi:bell-alert
+      input:
+        notify_actions:
+          name: Notification actions
+          description: "Variables: `alert_title`, `alert_message`."
+          default: []
+          selector:
+            action: {}
+
+mode: single
+
+variables:
+  device_name: !input device_name
+  charger: !input charger_switch
+  battery: !input battery_sensor
+  stale_minutes: !input stale_minutes
+  off_minutes: !input off_minutes
+
+triggers:
+  - trigger: time_pattern
+    minutes: "/5"
+
+conditions:
+  - condition: state
+    entity_id: !input lockout_helper
+    state: "off"
+  - condition: state
+    entity_id: !input latch_helper
+    state: "off"
+  - condition: state
+    entity_id: !input charger_switch
+    state: "off"
+  - condition: numeric_state
+    entity_id: !input battery_sensor
+    below: !input low_level
+  - condition: template
+    value_template: >-
+      {% set b = states[battery] %}
+      {{ b is not none and (now() - b.last_updated).total_seconds() > stale_minutes * 60 }}
+  - condition: template
+    value_template: >-
+      {% set c = states[charger] %}
+      {{ c is not none and (now() - c.last_changed).total_seconds() > off_minutes * 60 }}
+
+actions:
+  - action: switch.turn_on
+    target:
+      entity_id: !input charger_switch
+  - variables:
+      alert_title: "🔋 {{ device_name }} charger watchdog"
+      alert_message: >-
+        The battery sensor hasn't updated in {{ stale_minutes }}+ minutes (last value:
+        {{ states(battery) }}%). Charger turned on as a precaution in case the device is flat.
+  - choose: []
+    default: !input notify_actions

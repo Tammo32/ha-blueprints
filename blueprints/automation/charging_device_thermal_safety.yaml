@@ -1,0 +1,228 @@
+blueprint:
+  name: Charging device – thermal & battery safety
+  description: >-
+    Tiered battery safety for a phone or tablet that charges through a smart plug
+    (wall panels, kiosk tablets, spare phones).
+
+
+    **Warm:** battery above the warm threshold for 5 min while charging. Notify only.
+
+    **Cutoff:** battery above the cutoff temperature, **or** stuck below the low-battery
+    level for 30 min while plugged in (a possible cell failure). The charger is turned off
+    and the **lockout** helper is switched on, so nothing re-energises it until you've
+    inspected the device and switched the lockout off yourself.
+
+    **Critical:** battery above the critical temperature, whether or not it's charging.
+    It cuts the charger again and warns of possible thermal runaway.
+
+
+    Runs in parallel mode, so no tier can block another. Use it with the other
+    "Charging device" blueprints in this repo, and make sure your charge-limit
+    automation also refuses to turn the charger on while the lockout is on.
+  domain: automation
+  author: Tammo32
+  source_url: https://github.com/Tammo32/ha-blueprints/blob/main/blueprints/automation/charging_device_thermal_safety.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    device:
+      name: Device
+      icon: mdi:cellphone-charging
+      input:
+        device_name:
+          name: Device name
+          description: Used in notification text, e.g. "Wall tablet".
+          default: "Charging device"
+          selector:
+            text: {}
+        charger_switch:
+          name: Charger smart plug
+          selector:
+            entity:
+              domain: switch
+        temperature_sensor:
+          name: Battery temperature sensor (°C)
+          description: >-
+            The device's battery temperature, e.g. from the Home Assistant Companion
+            app. If you have more than one source, a template that takes the highest
+            fresh value is safest.
+          selector:
+            entity:
+              domain: sensor
+        battery_sensor:
+          name: Battery level sensor (%)
+          selector:
+            entity:
+              domain: sensor
+        plugged_in_sensor:
+          name: Plugged-in sensor (optional)
+          description: >-
+            Something that shows the device is actually receiving power, e.g. a
+            "plugged in" binary sensor or the Companion app's "charger type" sensor.
+            Counts as plugged in unless its state is off / none / unavailable / unknown.
+            Leave empty to rely on the smart plug being on.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: binary_sensor
+                - domain: sensor
+        lockout_helper:
+          name: Emergency lockout (input_boolean)
+          description: >-
+            Create a dedicated toggle helper for this device. It's switched ON when a
+            fault cuts the charger. Only you should switch it off, after inspecting the device.
+          selector:
+            entity:
+              domain: input_boolean
+    thresholds:
+      name: Thresholds
+      icon: mdi:thermometer-alert
+      collapsed: true
+      input:
+        warm_temp:
+          name: Warm (notify only)
+          default: 40
+          selector:
+            number: { min: 30, max: 60, step: 1, unit_of_measurement: "°C", mode: box }
+        cutoff_temp:
+          name: Cutoff (cut charger + lockout)
+          default: 45
+          selector:
+            number: { min: 35, max: 65, step: 1, unit_of_measurement: "°C", mode: box }
+        critical_temp:
+          name: Critical (possible thermal runaway)
+          default: 50
+          selector:
+            number: { min: 40, max: 70, step: 1, unit_of_measurement: "°C", mode: box }
+        stuck_low_level:
+          name: Stuck-low battery level
+          description: Plugged in for 30 min but still below this level → treated as a fault.
+          default: 5
+          selector:
+            number: { min: 1, max: 20, step: 1, unit_of_measurement: "%", mode: box }
+    notify:
+      name: Notifications
+      icon: mdi:bell-alert
+      input:
+        notify_actions:
+          name: Notification actions
+          description: >-
+            What to do for each alert, e.g. notify your phone. These variables are
+            available: `alert_title`, `alert_message`, `alert_level` (warm / cutoff / critical).
+            For example: action `notify.mobile_app_your_phone` with
+            `title: "{{ alert_title }}"` and `message: "{{ alert_message }}"`.
+            A persistent notification is always created for cutoff and critical alerts.
+          default: []
+          selector:
+            action: {}
+
+mode: parallel
+max: 5
+
+trigger_variables:
+  battery: !input battery_sensor
+  charger: !input charger_switch
+  plugged: !input plugged_in_sensor
+  stuck_low: !input stuck_low_level
+
+variables:
+  device_name: !input device_name
+  temp_sensor: !input temperature_sensor
+  lockout: !input lockout_helper
+  temp_now: "{{ states(temp_sensor) }}"
+
+triggers:
+  - trigger: numeric_state
+    entity_id: !input temperature_sensor
+    above: !input warm_temp
+    for: { minutes: 5 }
+    id: warm
+  - trigger: numeric_state
+    entity_id: !input temperature_sensor
+    above: !input cutoff_temp
+    for: { seconds: 10 }
+    id: cutoff_hot
+  - trigger: numeric_state
+    entity_id: !input temperature_sensor
+    above: !input critical_temp
+    for: { seconds: 5 }
+    id: critical
+  # A failing cell can sit near 0% while plugged in. "Plugged in" is checked on the
+  # device's own sensor where available, because a failing cell may also report
+  # "not charging" / "discharging" while power is applied.
+  - trigger: template
+    value_template: >-
+      {{ states(battery) | float(100) < stuck_low
+         and is_state(charger, 'on')
+         and (plugged == '' or states(plugged) not in ['off', 'none', 'unavailable', 'unknown']) }}
+    for: { minutes: 30 }
+    id: not_charging
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: warm
+          - condition: state
+            entity_id: !input charger_switch
+            state: "on"
+        sequence:
+          - variables:
+              alert_level: warm
+              alert_title: "🌡️ {{ device_name }} battery warm"
+              alert_message: "Battery is {{ temp_now }}°C while charging. No action taken, just monitoring."
+          - choose: []
+            default: !input notify_actions
+
+      - conditions:
+          - condition: trigger
+            id: [cutoff_hot, not_charging]
+        sequence:
+          - action: input_boolean.turn_on
+            target:
+              entity_id: !input lockout_helper
+          - action: switch.turn_off
+            target:
+              entity_id: !input charger_switch
+            continue_on_error: true
+          - variables:
+              alert_level: cutoff
+              alert_title: "🔥 {{ device_name }} battery safety cutoff"
+              alert_message: >-
+                Charger power cut and emergency lockout switched on.
+                {% if trigger.id == 'cutoff_hot' %}Battery temperature reached {{ temp_now }}°C.
+                {% else %}Battery has stayed below {{ stuck_low }}% while plugged in for 30+ minutes — possible cell failure or swelling.{% endif %}
+                Do NOT restore power until the battery has been physically inspected.
+          - action: persistent_notification.create
+            data:
+              title: "{{ alert_title }}"
+              message: "{{ alert_message }}\n\nTime: {{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
+          - choose: []
+            default: !input notify_actions
+
+      - conditions:
+          - condition: trigger
+            id: critical
+        sequence:
+          - action: input_boolean.turn_on
+            target:
+              entity_id: !input lockout_helper
+          - action: switch.turn_off
+            target:
+              entity_id: !input charger_switch
+            continue_on_error: true
+          - variables:
+              alert_level: critical
+              alert_title: "🚨 CRITICAL: {{ device_name }} battery {{ temp_now }}°C"
+              alert_message: >-
+                Battery temperature is above the critical limit ({{ temp_now }}°C). A battery that
+                keeps heating after power is cut may be in thermal runaway. Move the device onto a
+                non-flammable surface away from anything that can burn, and inspect it now.
+                Do not restore power.
+          - action: persistent_notification.create
+            data:
+              title: "{{ alert_title }}"
+              message: "{{ alert_message }}\n\nTime: {{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
+          - choose: []
+            default: !input notify_actions

@@ -1,0 +1,78 @@
+blueprint:
+  name: Dry box – desiccant needs regenerating
+  description: >-
+    Tells you when the desiccant in a filament dry box (or any sealed box) is
+    saturated, without nagging every time you open the lid.
+
+
+    The trick is to watch the box's **humidity floor**, not its humidity. Opening the
+    box causes short spikes, which are normal and don't matter. What matters is whether
+    the box still dries back down between openings. So this blueprint watches a rolling
+    **minimum** of the box's humidity (a Statistics helper, see below). If even the lowest
+    reading in the last few days is above your threshold, the desiccant has stopped working.
+
+
+    It clears itself with nothing to acknowledge: once the floor drops below the
+    threshold again (fresh desiccant), it re-arms.
+
+
+    **Setup:** create a *Statistics* helper (Settings → Devices & services → Helpers →
+    Create helper → Statistics) on the box's humidity sensor, with characteristic
+    **Minimum** and a max age of **72 hours**. A 24-hour window can be fooled by a day of
+    frequent openings. Then pick that helper below.
+  domain: automation
+  author: Tammo32
+  source_url: https://github.com/Tammo32/ha-blueprints/blob/main/blueprints/automation/dry_box_desiccant_check.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    box_name:
+      name: Box name
+      description: Used in the notification, e.g. "Bulk PETG box".
+      default: "Dry box"
+      selector:
+        text: {}
+    humidity_floor_sensor:
+      name: Humidity floor sensor (rolling minimum, %)
+      description: A Statistics helper giving the minimum humidity over ~72 h.
+      selector:
+        entity:
+          domain: sensor
+    threshold:
+      name: Regenerate when the floor stays above
+      description: Silica gel in a good dry box usually holds well under 20% RH.
+      default: 20
+      selector:
+        number: { min: 5, max: 60, step: 1, unit_of_measurement: "%", mode: box }
+    hold_hours:
+      name: For at least
+      description: Rides out brief sensor dropouts right at the threshold. The 72 h window is already the slow filter.
+      default: 2
+      selector:
+        number: { min: 0, max: 24, step: 0.5, unit_of_measurement: h, mode: box }
+    notify_actions:
+      name: Notification actions
+      description: "Variables: `alert_title`, `alert_message`, `floor` (the current minimum %)."
+      selector:
+        action: {}
+
+mode: single
+
+variables:
+  box_name: !input box_name
+  floor_sensor: !input humidity_floor_sensor
+
+triggers:
+  - trigger: numeric_state
+    entity_id: !input humidity_floor_sensor
+    above: !input threshold
+    for:
+      hours: !input hold_hours
+
+actions:
+  - variables:
+      floor: "{{ states(floor_sensor) }}"
+      alert_title: "{{ box_name }} desiccant"
+      alert_message: "{{ box_name }} hasn't dried below {{ floor }}% RH in the whole window. Time to regenerate or replace the desiccant."
+  - choose: []
+    default: !input notify_actions

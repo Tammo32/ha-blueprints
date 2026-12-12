@@ -1,0 +1,408 @@
+blueprint:
+  name: Charging device – blind-charge cutoff
+  description: >-
+    Stops a smart plug from charging a phone or tablet that Home Assistant can no
+    longer **see**: the app froze, Wi-Fi dropped, or the Companion app was killed.
+    Without this, a charge-limit automation that's waiting for "battery reached 80%"
+    can leave the charger on indefinitely while nothing is reporting.
+
+
+    **Heartbeat:** the device is "seen" when any of your heartbeat sensors has
+    *reported* recently (`last_reported`, not just changed), so a charge that has
+    simply stalled at one percentage isn't mistaken for a dead device.
+
+    **Blind-charge budget:** once nothing has reported, the charger gets a time budget
+    worked out from the last known level, `(ceiling − level) × minutes per %`, with a
+    longer minimum below 20% so a flat device has time to boot. When the budget runs out,
+    the charger is cut and the **latch** helper is switched on.
+
+    **Hard cap:** charger on continuously for N hours → cut and latch, whatever the
+    sensors say.
+
+    **Optional:** a frozen-app restart for devices that are still reachable but have
+    stopped reporting, a cut when only the temperature sensor goes silent (the thermal
+    cutoff would be blind), and a quiet cut when the charge stalls near the ceiling.
+
+
+    The latch clears itself as soon as a heartbeat sensor reports again, and your
+    charge-limit automation then resumes control. Use the companion "stale-sensor
+    watchdog" blueprint and make your charge-limit automation respect both helpers.
+  domain: automation
+  author: Tammo32
+  source_url: https://github.com/Tammo32/ha-blueprints/blob/main/blueprints/automation/charging_device_blind_charge_cutoff.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    device:
+      name: Device
+      icon: mdi:cellphone-charging
+      input:
+        device_name:
+          name: Device name
+          default: "Charging device"
+          selector:
+            text: {}
+        charger_switch:
+          name: Charger smart plug
+          selector:
+            entity:
+              domain: switch
+        battery_sensor:
+          name: Battery level sensor (%)
+          description: Used for the charge budget.
+          selector:
+            entity:
+              domain: sensor
+        heartbeat_sensors:
+          name: Heartbeat sensors
+          description: >-
+            Every sensor that proves the device is still reporting: battery level,
+            battery temperature, battery state and so on, from the Companion app and/or
+            Fully Kiosk. **Include the battery level sensor.** Use several where you can:
+            the Companion app skips sending values that haven't changed, so a single
+            sensor isn't a reliable heartbeat.
+          selector:
+            entity:
+              domain: sensor
+              multiple: true
+        latch_helper:
+          name: Blind-charge latch (input_boolean)
+          description: >-
+            A dedicated toggle helper. Switched on whenever this blueprint cuts the
+            charger, and cleared automatically on the next report. It stops the
+            watchdog from turning the charger back on for a device HA can't see.
+          selector:
+            entity:
+              domain: input_boolean
+        lockout_helper:
+          name: Emergency lockout (input_boolean)
+          description: The same lockout helper used by the thermal-safety blueprint. While it's on, this blueprint does nothing.
+          selector:
+            entity:
+              domain: input_boolean
+    budget:
+      name: Charge budget
+      icon: mdi:timer-sand
+      collapsed: true
+      input:
+        charge_ceiling:
+          name: Charge ceiling
+          description: The level your charge-limit automation stops at.
+          default: 80
+          selector:
+            number: { min: 50, max: 100, step: 1, unit_of_measurement: "%", mode: box }
+        minutes_per_percent:
+          name: Minutes per %
+          description: >-
+            Set this a little FASTER than your device really charges, so a blind cut lands
+            at or below the ceiling. Measure a normal cycle: (minutes) ÷ (% gained).
+          default: 1.5
+          selector:
+            number: { min: 0.3, max: 5, step: 0.05, unit_of_measurement: "min/%", mode: box }
+        low_level_floor:
+          name: Minimum budget below 20%
+          description: Gives a flat device time to boot and start reporting.
+          default: 20
+          selector:
+            number: { min: 5, max: 60, step: 1, unit_of_measurement: min, mode: box }
+        floor:
+          name: Minimum budget at 20% and above
+          default: 5
+          selector:
+            number: { min: 1, max: 30, step: 1, unit_of_measurement: min, mode: box }
+        max_budget:
+          name: Maximum budget
+          default: 120
+          selector:
+            number: { min: 10, max: 240, step: 5, unit_of_measurement: min, mode: box }
+        unknown_budget:
+          name: Budget when the level is unknown
+          default: 60
+          selector:
+            number: { min: 5, max: 240, step: 5, unit_of_measurement: min, mode: box }
+        hard_cap_hours:
+          name: Hard cap
+          description: Charger on continuously this long → cut, whatever the sensors say. Set it well above a normal cycle.
+          default: 3
+          selector:
+            number: { min: 1, max: 12, step: 0.5, unit_of_measurement: h, mode: box }
+    optional:
+      name: Optional checks
+      icon: mdi:tune
+      collapsed: true
+      input:
+        reachability_sensor:
+          name: Reachability sensor (for frozen-app restart)
+          description: >-
+            e.g. a Ping binary sensor for the device. When it's ON but no heartbeat has
+            arrived for the frozen-app time, the charger is cut (without latching) and the
+            actions below run. Leave empty to turn this check off.
+          default: ""
+          selector:
+            entity:
+              domain: binary_sensor
+        frozen_app_minutes:
+          name: Frozen-app time
+          default: 25
+          selector:
+            number: { min: 5, max: 120, step: 1, unit_of_measurement: min, mode: box }
+        frozen_app_actions:
+          name: Frozen-app actions
+          description: e.g. press Fully Kiosk's "Restart browser" button. Runs 10 s after the cut.
+          default: []
+          selector:
+            action: {}
+        temperature_sensor:
+          name: Battery temperature sensor (for thermal-blind cut)
+          description: >-
+            If this sensor stops reporting for 25 min while the device is above 30% and the
+            charger has been on 40+ min, the thermal-safety cutoff can't see the temperature,
+            so the charger is cut. Leave empty to turn this check off.
+          default: ""
+          selector:
+            entity:
+              domain: sensor
+        stall_cut:
+          name: Quiet cut when the charge stalls near the ceiling
+          description: >-
+            Data is fresh, the level hasn't changed for the stall time, it's at or above the
+            stall level, and the charger has been on at least that long → turn the charger off
+            with just a logbook entry. Stops a device whose screen is on (draining as fast as it
+            charges) from running into the hard cap.
+          default: true
+          selector:
+            boolean: {}
+        stall_level:
+          name: Stall level
+          default: 65
+          selector:
+            number: { min: 30, max: 100, step: 1, unit_of_measurement: "%", mode: box }
+        stall_minutes:
+          name: Stall time
+          default: 20
+          selector:
+            number: { min: 5, max: 120, step: 1, unit_of_measurement: min, mode: box }
+    notify:
+      name: Notifications
+      icon: mdi:bell-alert
+      input:
+        notify_actions:
+          name: Notification actions
+          description: >-
+            Run whenever the charger is cut and latched. Variables: `alert_title`,
+            `alert_message`. A persistent notification is always created as well.
+          default: []
+          selector:
+            action: {}
+
+mode: queued
+max: 3
+
+variables:
+  device_name: !input device_name
+  charger: !input charger_switch
+  battery: !input battery_sensor
+  heartbeat: !input heartbeat_sensors
+  latch: !input latch_helper
+  reach: !input reachability_sensor
+  temp_sensor: !input temperature_sensor
+  ceiling: !input charge_ceiling
+  rate: !input minutes_per_percent
+  low_floor: !input low_level_floor
+  floor_min: !input floor
+  max_budget: !input max_budget
+  unknown_budget: !input unknown_budget
+  hard_cap_hours: !input hard_cap_hours
+  frozen_min: !input frozen_app_minutes
+  stall_enabled: !input stall_cut
+  stall_level: !input stall_level
+  stall_minutes: !input stall_minutes
+
+triggers:
+  - trigger: time_pattern
+    minutes: "/1"
+    id: tick
+  - trigger: state
+    entity_id: !input charger_switch
+    to: "on"
+    for:
+      hours: !input hard_cap_hours
+    id: hard_cap
+  - trigger: state
+    entity_id: !input heartbeat_sensors
+    id: fresh_data
+
+actions:
+  - choose:
+      - alias: Fresh data - clear the latch
+        conditions:
+          - condition: trigger
+            id: fresh_data
+          - condition: state
+            entity_id: !input latch_helper
+            state: "on"
+          - condition: template
+            value_template: "{{ trigger.to_state is not none and trigger.to_state.state not in ['unavailable', 'unknown'] }}"
+        sequence:
+          - action: input_boolean.turn_off
+            target:
+              entity_id: !input latch_helper
+
+      - alias: Hard cap
+        conditions:
+          - condition: trigger
+            id: hard_cap
+        sequence:
+          - action: switch.turn_off
+            target:
+              entity_id: !input charger_switch
+            continue_on_error: true
+          - action: input_boolean.turn_on
+            target:
+              entity_id: !input latch_helper
+          - variables:
+              alert_title: "🔌 {{ device_name }} charger cut — {{ hard_cap_hours }} h cap"
+              alert_message: >-
+                The charger had been on for {{ hard_cap_hours }} hours straight, longer than a
+                normal cycle ever needs, so it was turned off as a safety cap. Last known battery:
+                {{ states(battery) }}%. Charging resumes automatically when the device next reports.
+          - action: persistent_notification.create
+            data:
+              title: "{{ alert_title }}"
+              message: "{{ alert_message }}\n\nTime: {{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
+          - choose: []
+            default: !input notify_actions
+
+      - alias: Periodic check while charging
+        conditions:
+          - condition: trigger
+            id: tick
+          - condition: state
+            entity_id: !input lockout_helper
+            state: "off"
+          - condition: state
+            entity_id: !input charger_switch
+            state: "on"
+        sequence:
+          - variables:
+              # Heartbeat: the freshest last_reported of any heartbeat sensor that holds a
+              # real value. Unavailable/unknown are ignored, because a failing poll keeps
+              # re-writing 'unavailable'.
+              hb_age_min: >-
+                {% set ns = namespace(t=[]) %}
+                {% for e in heartbeat %}
+                  {% set s = states[e] %}
+                  {% if s is not none and s.state not in ['unavailable', 'unknown', ''] %}
+                    {% set ns.t = ns.t + [s.last_reported] %}
+                  {% endif %}
+                {% endfor %}
+                {{ (((now() - (ns.t | max)).total_seconds() / 60) | round(1)) if ns.t else 999 }}
+              plug_on_min: >-
+                {% set s = states[charger] %}
+                {{ ((now() - s.last_changed).total_seconds() / 60) | round(1) if s is not none else 0 }}
+              level_still_min: >-
+                {% set s = states[battery] %}
+                {{ ((now() - s.last_changed).total_seconds() / 60) | round(1) if s is not none else 0 }}
+              last_level: "{{ states(battery) | float(-1) }}"
+          - variables:
+              # Blind time counts from the later of the last report and the plug turning on.
+              blind_min: "{{ [hb_age_min | float(999), plug_on_min | float(0)] | min }}"
+              budget_min: >-
+                {% if last_level | float(-1) < 0 %}{{ unknown_budget }}
+                {% else %}
+                  {% set lvl = last_level | float %}
+                  {% set fl = low_floor if lvl < 20 else floor_min %}
+                  {{ ([[(ceiling - lvl) * rate, fl] | max, max_budget] | min) | round(0) }}
+                {% endif %}
+          - choose:
+              - alias: Frozen app on a reachable device
+                conditions:
+                  - condition: template
+                    value_template: "{{ reach != '' and is_state(reach, 'on') and hb_age_min | float(999) > frozen_min }}"
+                sequence:
+                  - action: switch.turn_off
+                    target:
+                      entity_id: !input charger_switch
+                    continue_on_error: true
+                  - delay: { seconds: 10 }
+                  - choose: []
+                    default: !input frozen_app_actions
+
+              - alias: Blind-charge budget exceeded
+                conditions:
+                  - condition: template
+                    value_template: "{{ blind_min | float(0) > budget_min | float(0) }}"
+                sequence:
+                  - action: switch.turn_off
+                    target:
+                      entity_id: !input charger_switch
+                    continue_on_error: true
+                  - action: input_boolean.turn_on
+                    target:
+                      entity_id: !input latch_helper
+                  - variables:
+                      alert_title: "🔌 {{ device_name }} charger cut — no battery data"
+                      alert_message: >-
+                        The device was charging but hasn't reported for {{ blind_min | float(0) | round(0) }} min
+                        (budget from {{ last_level | int(0) }}% was {{ budget_min }} min), so the charger was
+                        turned off to stop it charging unseen. Charging resumes automatically when
+                        it reports again. Restart the device if it stays silent.
+                  - action: persistent_notification.create
+                    data:
+                      title: "{{ alert_title }}"
+                      message: "{{ alert_message }}\n\nTime: {{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
+                  - choose: []
+                    default: !input notify_actions
+
+              - alias: Temperature sensor silent - thermal cutoff would be blind
+                conditions:
+                  - condition: template
+                    value_template: >-
+                      {% set t = states[temp_sensor] if temp_sensor != '' else none %}
+                      {{ t is not none
+                         and last_level | float(-1) > 30
+                         and (now() - t.last_reported).total_seconds() > 1500
+                         and plug_on_min | float(0) > 40 }}
+                sequence:
+                  - action: switch.turn_off
+                    target:
+                      entity_id: !input charger_switch
+                    continue_on_error: true
+                  - action: input_boolean.turn_on
+                    target:
+                      entity_id: !input latch_helper
+                  - variables:
+                      alert_title: "🔌 {{ device_name }} charger cut — temperature sensor silent"
+                      alert_message: >-
+                        The battery temperature sensor hasn't reported for 25+ min while charging, so the
+                        thermal-safety cutoff was blind. Charger turned off as a precaution. Last known:
+                        {{ states(temp_sensor) }}°C, {{ last_level | int(0) }}%. If this happens often, check
+                        battery optimisation isn't killing the companion app.
+                  - action: persistent_notification.create
+                    data:
+                      title: "{{ alert_title }}"
+                      message: "{{ alert_message }}\n\nTime: {{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
+                  - choose: []
+                    default: !input notify_actions
+
+              - alias: Charge stalled near the ceiling - quiet cut
+                conditions:
+                  - condition: template
+                    value_template: >-
+                      {{ stall_enabled
+                         and blind_min | float(999) < 5
+                         and last_level | float(-1) >= stall_level
+                         and level_still_min | float(0) >= stall_minutes
+                         and plug_on_min | float(0) >= stall_minutes }}
+                sequence:
+                  - action: switch.turn_off
+                    target:
+                      entity_id: !input charger_switch
+                    continue_on_error: true
+                  - action: logbook.log
+                    data:
+                      name: "{{ device_name }} charger"
+                      message: >-
+                        turned off quietly - charge stalled at {{ last_level | int(0) }}% for
+                        {{ level_still_min | float(0) | round(0) }} min with the device reporting normally
+                      entity_id: "{{ charger }}"

@@ -1,0 +1,121 @@
+blueprint:
+  name: Battery charger auto-off (smart plug)
+  description: >-
+    Turns a battery charger's smart plug off once charging has finished, plus a hard
+    runtime cap. Works for power-tool chargers, e-bike chargers and anything else that
+    draws clearly less power once the pack is full.
+
+
+    **Finished:** power stays below the idle threshold for N minutes → plug off.
+
+    **Runtime cap:** plug on continuously for N hours → plug off. This catches a faulty
+    charger that never drops below the threshold.
+
+
+    **Pick the threshold from a real charge.** Watch the plug's power graph: most
+    chargers taper to a floor while charging and then fall off a cliff to a small idle
+    draw. Set the threshold in the gap between the two. For example, a charger that
+    tapers to ~11 W and idles at ~1 W works well with 5 W.
+
+
+    If your plug has its own on-device auto-off (e.g. Tapo "Charge Guard"), keep it and
+    set this blueprint's idle time **longer** than the plug's. This then only acts as a
+    backup when the plug's own feature fails.
+  domain: automation
+  author: Tammo32
+  source_url: https://github.com/Tammo32/ha-blueprints/blob/main/blueprints/automation/charger_auto_off.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    devices:
+      name: Charger
+      icon: mdi:battery-charging-high
+      input:
+        charger_name:
+          name: Charger name
+          default: "Charger"
+          selector:
+            text: {}
+        plug_switch:
+          name: Smart plug switch
+          selector:
+            entity:
+              domain: switch
+        power_sensor:
+          name: Smart plug power sensor (W)
+          selector:
+            entity:
+              domain: sensor
+              device_class: power
+    settings:
+      name: Settings
+      icon: mdi:cog
+      input:
+        idle_power:
+          name: Idle threshold
+          default: 5
+          selector:
+            number: { min: 0.5, max: 100, step: 0.5, unit_of_measurement: W, mode: box }
+        idle_minutes:
+          name: Below threshold for
+          default: 20
+          selector:
+            number: { min: 1, max: 120, step: 1, unit_of_measurement: min, mode: box }
+        max_hours:
+          name: Runtime cap
+          description: >-
+            Set this comfortably above your longest real charge (from flat). Note: the
+            countdown restarts if Home Assistant restarts or the plug briefly goes unavailable.
+          default: 4
+          selector:
+            number: { min: 0.5, max: 24, step: 0.5, unit_of_measurement: h, mode: box }
+    notify:
+      name: Notifications
+      icon: mdi:bell
+      input:
+        notify_actions:
+          name: Notification actions (optional)
+          description: "Variables: `alert_title`, `alert_message`, `reason` (finished / runtime_cap)."
+          default: []
+          selector:
+            action: {}
+
+mode: single
+
+variables:
+  charger_name: !input charger_name
+  idle_power: !input idle_power
+  idle_minutes: !input idle_minutes
+  max_hours: !input max_hours
+
+triggers:
+  - trigger: numeric_state
+    entity_id: !input power_sensor
+    below: !input idle_power
+    for:
+      minutes: !input idle_minutes
+    id: finished
+  - trigger: state
+    entity_id: !input plug_switch
+    to: "on"
+    for:
+      hours: !input max_hours
+    id: runtime_cap
+
+conditions:
+  - condition: state
+    entity_id: !input plug_switch
+    state: "on"
+
+actions:
+  - action: switch.turn_off
+    target:
+      entity_id: !input plug_switch
+  - variables:
+      reason: "{{ trigger.id }}"
+      alert_title: "{{ charger_name }}"
+      alert_message: >-
+        {% if trigger.id == 'finished' %}Charging finished: below {{ idle_power }} W for {{ idle_minutes }} min. Plug turned off.
+        {% else %}Plug ran for {{ max_hours }} h straight and was forced off. Check the charger: it may be faulty, or the pack unusually large.{% endif %}
+  - choose: []
+    default: !input notify_actions
