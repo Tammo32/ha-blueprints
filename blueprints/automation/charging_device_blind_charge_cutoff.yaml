@@ -24,8 +24,15 @@ blueprint:
     cutoff would be blind), and a quiet cut when the charge stalls near the ceiling.
 
 
-    The latch clears itself as soon as a heartbeat sensor reports again, and your
-    charge-limit automation then resumes control. Use the companion "stale-sensor
+    **Retries:** some smart plugs occasionally ignore a single off command. Every cut
+    is checked: the hard cap sends the command up to 5 times, 10 s apart, until the
+    plug reports off, and every minute after that the command is sent again while the
+    plug is still on from before the latch, or while the emergency lockout is on.
+
+
+    The latch clears itself as soon as a heartbeat sensor reports again and the plug
+    is off (or was switched on again after the latch, e.g. by hand for a flat device),
+    and your charge-limit automation then resumes control. Use the companion "stale-sensor
     watchdog" blueprint and make your charge-limit automation respect both helpers.
   domain: automation
   author: Tammo32
@@ -76,7 +83,7 @@ blueprint:
               domain: input_boolean
         lockout_helper:
           name: Emergency lockout (input_boolean)
-          description: The same lockout helper used by the thermal-safety blueprint. While it's on, this blueprint does nothing.
+          description: The same lockout helper used by the thermal-safety blueprint. While it's on, this blueprint only keeps sending the off command if the charger is on.
           selector:
             entity:
               domain: input_boolean
@@ -204,6 +211,7 @@ variables:
   battery: !input battery_sensor
   heartbeat: !input heartbeat_sensors
   latch: !input latch_helper
+  lockout: !input lockout_helper
   reach: !input reachability_sensor
   temp_sensor: !input temperature_sensor
   ceiling: !input charge_ceiling
@@ -243,6 +251,18 @@ actions:
             state: "on"
           - condition: template
             value_template: "{{ trigger.to_state is not none and trigger.to_state.state not in ['unavailable', 'unknown'] }}"
+          # Keep the latch while the plug is still on from before the cut, so a cut
+          # that didn't take keeps being retried. A manual turn-on after the latch
+          # still clears it, so a flat device can be revived by hand.
+          - condition: or
+            conditions:
+              - condition: state
+                entity_id: !input charger_switch
+                state: "off"
+              - condition: template
+                value_template: >-
+                  {{ states[charger] is not none and states[latch] is not none
+                     and states[charger].last_changed > states[latch].last_changed }}
         sequence:
           - action: input_boolean.turn_off
             target:
@@ -253,13 +273,28 @@ actions:
           - condition: trigger
             id: hard_cap
         sequence:
-          - action: switch.turn_off
-            target:
-              entity_id: !input charger_switch
-            continue_on_error: true
           - action: input_boolean.turn_on
             target:
               entity_id: !input latch_helper
+          # Some plugs occasionally ignore a single command, so keep sending it
+          # until the plug reports off (up to 5 tries, 10 s apart).
+          - repeat:
+              sequence:
+                - action: switch.turn_off
+                  target:
+                    entity_id: !input charger_switch
+                  continue_on_error: true
+                - wait_template: "{{ is_state(charger, 'off') }}"
+                  timeout: { seconds: 10 }
+                  continue_on_timeout: true
+              until:
+                - condition: or
+                  conditions:
+                    - condition: state
+                      entity_id: !input charger_switch
+                      state: "off"
+                    - condition: template
+                      value_template: "{{ repeat.index >= 5 }}"
           - variables:
               alert_title: "🔌 {{ device_name }} charger cut — {{ hard_cap_hours }} h cap"
               alert_message: >-
@@ -272,6 +307,40 @@ actions:
               message: "{{ alert_message }}\n\nTime: {{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
           - choose: []
             default: !input notify_actions
+
+      - alias: Cut did not take - send the off command again
+        conditions:
+          - condition: trigger
+            id: tick
+          - condition: state
+            entity_id: !input charger_switch
+            state: "on"
+          # Emergency lockout on, or the latch is on and the plug has stayed on since
+          # before it latched (a cut the plug ignored).
+          - condition: or
+            conditions:
+              - condition: state
+                entity_id: !input lockout_helper
+                state: "on"
+              - condition: and
+                conditions:
+                  - condition: state
+                    entity_id: !input latch_helper
+                    state: "on"
+                  - condition: template
+                    value_template: >-
+                      {{ states[charger] is not none and states[latch] is not none
+                         and states[charger].last_changed <= states[latch].last_changed }}
+        sequence:
+          - action: switch.turn_off
+            target:
+              entity_id: !input charger_switch
+            continue_on_error: true
+          - action: logbook.log
+            data:
+              name: "{{ device_name }} charger"
+              message: was still on after a safety cut - sent the off command again
+              entity_id: "{{ charger }}"
 
       - alias: Periodic check while charging
         conditions:

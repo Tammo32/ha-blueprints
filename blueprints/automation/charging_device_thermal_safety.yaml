@@ -16,6 +16,12 @@ blueprint:
     It cuts the charger again and warns of possible thermal runaway.
 
 
+    **Retries:** some smart plugs occasionally ignore a single off command, so every
+    cut sends it up to 5 times, 10 s apart, until the plug reports off. The
+    blind-charge cutoff blueprint then sends it again every minute while the lockout
+    is on and the plug is still on.
+
+
     Runs in parallel mode, so no tier can block another. Use it with the other
     "Charging device" blueprints in this repo, and make sure your charge-limit
     automation also refuses to turn the charger on while the lockout is on.
@@ -182,10 +188,25 @@ actions:
           - action: input_boolean.turn_on
             target:
               entity_id: !input lockout_helper
-          - action: switch.turn_off
-            target:
-              entity_id: !input charger_switch
-            continue_on_error: true
+          # Some plugs occasionally ignore a single command, so keep sending it
+          # until the plug reports off (up to 5 tries, 10 s apart).
+          - repeat:
+              sequence:
+                - action: switch.turn_off
+                  target:
+                    entity_id: !input charger_switch
+                  continue_on_error: true
+                - wait_template: "{{ is_state(charger, 'off') }}"
+                  timeout: { seconds: 10 }
+                  continue_on_timeout: true
+              until:
+                - condition: or
+                  conditions:
+                    - condition: state
+                      entity_id: !input charger_switch
+                      state: "off"
+                    - condition: template
+                      value_template: "{{ repeat.index >= 5 }}"
           - variables:
               alert_level: cutoff
               alert_title: "🔥 {{ device_name }} battery safety cutoff"
@@ -208,10 +229,25 @@ actions:
           - action: input_boolean.turn_on
             target:
               entity_id: !input lockout_helper
-          - action: switch.turn_off
-            target:
-              entity_id: !input charger_switch
-            continue_on_error: true
+          # Some plugs occasionally ignore a single command, so keep sending it
+          # until the plug reports off (up to 5 tries, 10 s apart).
+          - repeat:
+              sequence:
+                - action: switch.turn_off
+                  target:
+                    entity_id: !input charger_switch
+                  continue_on_error: true
+                - wait_template: "{{ is_state(charger, 'off') }}"
+                  timeout: { seconds: 10 }
+                  continue_on_timeout: true
+              until:
+                - condition: or
+                  conditions:
+                    - condition: state
+                      entity_id: !input charger_switch
+                      state: "off"
+                    - condition: template
+                      value_template: "{{ repeat.index >= 5 }}"
           - variables:
               alert_level: critical
               alert_title: "🚨 CRITICAL: {{ device_name }} battery {{ temp_now }}°C"
