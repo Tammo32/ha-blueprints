@@ -63,6 +63,7 @@ too hot / stuck at 0%      no reports while         silent AND low AND
 - **Flat devices still get time to boot.** Below 20% the minimum budget is 20 minutes, so the watchdog and cutoff can't deadlock by repeatedly cutting power from a device that needs a few minutes on the charger before it can report.
 - **The hard cap ignores every sensor.** It's the last line of defence.
 - **Every cut uses `continue_on_error`.** A smart plug that's briefly unreachable doesn't stop the latch or the alerts from happening.
+- **Every cut is retried until the plug reports off.** Some plugs occasionally ignore a single off command. Each cut sends it up to 5 times, 10 s apart, and the blind-charge cutoff sends it again every minute while the lockout is on, or while the latch is on and the plug has stayed on since the cut. The latch only clears once the plug is off, or was switched on again by hand after the cut.
 
 > ⚠️ These blueprints reduce risk. They aren't a safety certification. Lithium batteries that are swollen, damaged or kept permanently on charge can fail. Keep always-on devices on a non-flammable surface, check them now and then, and never rely on software alone.
 
