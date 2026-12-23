@@ -82,7 +82,9 @@ blueprint:
             action: {}
         recovered_actions:
           name: Plug reachable again (optional)
-          description: Runs when the plug reconnects, e.g. to clear the alert from your phone.
+          description: >-
+            Runs when the plug reconnects, e.g. to clear the alert from your phone. Skipped when the
+            plug comes back on while a safety helper is on, because you get a warning instead.
           default: []
           selector:
             action: {}
@@ -174,26 +176,29 @@ actions:
           - action: persistent_notification.dismiss
             data:
               notification_id: "{{ charger | replace('.', '_') }}_unreachable"
-          - choose: []
-            default: !input recovered_actions
-          # A cut sent while the plug was offline never arrived.
-          - condition: template
-            value_template: >-
-              {{ is_state(charger, 'on')
-                 and helpers | select('is_state', 'on') | list | count > 0 }}
-          - variables:
-              alert_kind: back_still_on
-              alert_title: "🚨 {{ device_name }} charger is back online and still ON"
-              alert_message: >-
-                The plug has reconnected and is on, even though a safety cutoff is active.
-                Switch it off now.
-          - action: persistent_notification.create
-            data:
-              notification_id: "{{ charger | replace('.', '_') }}_cut_failed"
-              title: "{{ alert_title }}"
-              message: "{{ alert_message }}\n\nTime: {{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
-          - choose: []
-            default: !input notify_actions
+          # Warn or run the recovered actions, never both: a "clear notification" that
+          # arrives late could otherwise wipe the warning.
+          - if:
+              - condition: template
+                value_template: >-
+                  {{ is_state(charger, 'on')
+                     and helpers | select('is_state', 'on') | list | count > 0 }}
+            then:
+              # A cut sent while the plug was offline never arrived.
+              - variables:
+                  alert_kind: back_still_on
+                  alert_title: "🚨 {{ device_name }} charger is back online and still ON"
+                  alert_message: >-
+                    The plug has reconnected and is on, even though a safety cutoff is active.
+                    Switch it off now.
+              - action: persistent_notification.create
+                data:
+                  notification_id: "{{ charger | replace('.', '_') }}_cut_failed"
+                  title: "{{ alert_title }}"
+                  message: "{{ alert_message }}\n\nTime: {{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
+              - choose: []
+                default: !input notify_actions
+            else: !input recovered_actions
 
       - alias: Home Assistant restarted and the plug has not come back
         conditions:
