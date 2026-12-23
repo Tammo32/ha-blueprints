@@ -1,0 +1,124 @@
+blueprint:
+  name: Battery device gone quiet
+  description: >-
+    Tells you when a battery device that only reports now and then (a video doorbell, a
+    contact sensor, a remote) has stopped reporting. A flat battery often just goes silent,
+    leaving the last battery level on screen looking healthy.
+
+
+    Every real report from the chosen sensors stamps a date/time helper. An hourly check
+    alerts once if nothing has arrived for the set time, and you're told when it comes back.
+
+
+    **Setup:** create two helpers per device: a *Date and/or time* helper (date **and**
+    time) and a *Toggle*. The stamp is kept in a helper because a plain "for 36 hours"
+    trigger resets on every restart. Restored values after a restart can still count as a
+    report, so a restart may delay the alert by up to one full period.
+
+
+    **Choosing the time:** look at the sensor's history, find the longest normal gap, and
+    roughly double it.
+  domain: automation
+  author: Tammo32
+  source_url: https://github.com/Tammo32/ha-blueprints/blob/main/blueprints/automation/device_gone_quiet.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    device_name:
+      name: Device name
+      default: "Device"
+      selector:
+        text: {}
+    report_sensors:
+      name: Sensors that show it's alive
+      description: Any of these changing counts as a report. The battery level is a good start.
+      selector:
+        entity:
+          multiple: true
+    last_seen_helper:
+      name: Last report (input_datetime with date and time)
+      selector:
+        entity:
+          domain: input_datetime
+    alerted_helper:
+      name: Already alerted (input_boolean)
+      selector:
+        entity:
+          domain: input_boolean
+    quiet_hours:
+      name: Alert after no reports for
+      default: 36
+      selector:
+        number: { min: 1, max: 720, step: 1, unit_of_measurement: h, mode: box }
+    notify_actions:
+      name: Notification actions
+      description: "Variables: `alert_title`, `alert_message`, `alert_kind` (quiet / back)."
+      selector:
+        action: {}
+
+mode: queued
+max: 10
+
+variables:
+  device_name: !input device_name
+  last_seen: !input last_seen_helper
+  quiet_hours: !input quiet_hours
+
+triggers:
+  - trigger: state
+    entity_id: !input report_sensors
+    not_to: ["unavailable", "unknown"]
+    id: report
+  - trigger: time_pattern
+    minutes: 17
+    id: hourly_check
+
+actions:
+  - choose:
+      - alias: The device reported
+        conditions:
+          - condition: trigger
+            id: report
+        sequence:
+          - action: input_datetime.set_datetime
+            target:
+              entity_id: !input last_seen_helper
+            data:
+              timestamp: "{{ now().timestamp() }}"
+          - condition: state
+            entity_id: !input alerted_helper
+            state: "on"
+          - action: input_boolean.turn_off
+            target:
+              entity_id: !input alerted_helper
+          - variables:
+              alert_kind: back
+              alert_title: "✅ {{ device_name }} is back"
+              alert_message: "{{ device_name }} has reported in again."
+          - choose: []
+            default: !input notify_actions
+
+      - alias: Nothing for too long
+        conditions:
+          - condition: trigger
+            id: hourly_check
+          - condition: state
+            entity_id: !input alerted_helper
+            state: "off"
+          - condition: template
+            value_template: >-
+              {% set ts = state_attr(last_seen, 'timestamp') %}
+              {{ ts is number and now().timestamp() - ts >= quiet_hours * 3600 }}
+        sequence:
+          - action: input_boolean.turn_on
+            target:
+              entity_id: !input alerted_helper
+          - variables:
+              alert_kind: quiet
+              alert_title: "⚠️ {{ device_name }} has gone quiet"
+              alert_message: >-
+                No report for {{ quiet_hours }}+ hours (last:
+                {{ state_attr(last_seen, 'timestamp') | timestamp_custom('%a %d %b %H:%M') }}).
+                The battery may be flat, or it's offline.
+          - choose: []
+            default: !input notify_actions

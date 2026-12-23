@@ -1,0 +1,220 @@
+blueprint:
+  name: Charging device – plug safety watch
+  description: >-
+    The other charging-safety blueprints all act by switching a smart plug off. That
+    only works if Home Assistant can reach the plug and the plug obeys. This one watches
+    the plug itself and alerts you when it can't be relied on. It never switches anything.
+
+
+    **Unreachable while on:** the plug drops offline while it was on, and stays offline.
+
+    **Cut didn't take:** a safety helper (lockout or latch) switched on, but the plug
+    still isn't off shortly afterwards.
+
+    **Back, but still on:** the plug reconnects and is on while a safety helper is on.
+
+    **After a restart:** Home Assistant restarted and the plug never came back, so HA
+    can't tell whether it's on.
+
+
+    Create one automation per plug.
+  domain: automation
+  author: Tammo32
+  source_url: https://github.com/Tammo32/ha-blueprints/blob/main/blueprints/automation/charging_device_plug_safety_watch.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    device:
+      name: Device
+      icon: mdi:power-plug-battery
+      input:
+        device_name:
+          name: Device name
+          default: "Charging device"
+          selector:
+            text: {}
+        charger_switch:
+          name: Charger smart plug
+          selector:
+            entity:
+              domain: switch
+        safety_helpers:
+          name: Safety helpers (input_boolean)
+          description: The emergency lockout and blind-charge latch used by the other charging-device blueprints.
+          selector:
+            entity:
+              domain: input_boolean
+              multiple: true
+    settings:
+      name: Settings
+      icon: mdi:cog
+      collapsed: true
+      input:
+        unreachable_minutes:
+          name: Alert when unreachable for
+          description: Also how long the plug gets to reconnect after Home Assistant restarts.
+          default: 5
+          selector:
+            number: { min: 1, max: 60, step: 1, unit_of_measurement: min, mode: box }
+        verify_seconds:
+          name: Check a safety cut after
+          description: Keep this above 50 s, because the other blueprints retry the off command for up to 50 s.
+          default: 60
+          selector:
+            number: { min: 10, max: 600, step: 5, unit_of_measurement: s, mode: box }
+        failsafe_note:
+          name: Failsafe note (optional)
+          description: Added to the unreachable alerts, e.g. "The plug's own 3 h auto-off is the remaining failsafe."
+          default: ""
+          selector:
+            text: {}
+    notify:
+      name: Notifications
+      icon: mdi:bell-alert
+      input:
+        notify_actions:
+          name: Notification actions
+          description: >-
+            Variables: `alert_title`, `alert_message`, `alert_kind` (unreachable / cut_failed /
+            back_still_on). A persistent notification is always created as well.
+          default: []
+          selector:
+            action: {}
+        recovered_actions:
+          name: Plug reachable again (optional)
+          description: Runs when the plug reconnects, e.g. to clear the alert from your phone.
+          default: []
+          selector:
+            action: {}
+
+mode: parallel
+max: 10
+
+variables:
+  device_name: !input device_name
+  charger: !input charger_switch
+  helpers: !input safety_helpers
+  unreachable_minutes: !input unreachable_minutes
+  failsafe_note: !input failsafe_note
+
+triggers:
+  - trigger: state
+    entity_id: !input charger_switch
+    from: "on"
+    to: ["unavailable", "unknown"]
+    for:
+      minutes: !input unreachable_minutes
+    id: unreachable
+  - trigger: state
+    entity_id: !input safety_helpers
+    from: "off"
+    to: "on"
+    id: cut
+  - trigger: state
+    entity_id: !input charger_switch
+    from: ["unavailable", "unknown"]
+    to: ["on", "off"]
+    id: reachable_again
+  # A plug that never comes back after a restart starts out unavailable, so the
+  # first trigger, which needs it to go from "on", can't see it.
+  - trigger: homeassistant
+    event: start
+    id: ha_start
+
+actions:
+  - choose:
+      - alias: Plug unreachable while it was on
+        conditions:
+          - condition: trigger
+            id: unreachable
+        sequence:
+          - variables:
+              alert_kind: unreachable
+              alert_title: "⚠️ {{ device_name }} charger plug unreachable"
+              alert_message: >-
+                The plug was on when Home Assistant lost contact with it {{ unreachable_minutes }}+ min ago.
+                Safety cutoffs can't switch it off while it's unreachable. {{ failsafe_note }}
+                Check it at the wall.
+          - action: persistent_notification.create
+            data:
+              notification_id: "{{ charger | replace('.', '_') }}_unreachable"
+              title: "{{ alert_title }}"
+              message: "{{ alert_message }}\n\nTime: {{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
+          - choose: []
+            default: !input notify_actions
+
+      - alias: Check that a safety cut switched the plug off
+        conditions:
+          - condition: trigger
+            id: cut
+        sequence:
+          - delay:
+              seconds: !input verify_seconds
+          - condition: template
+            value_template: "{{ not is_state(charger, 'off') }}"
+          - variables:
+              alert_kind: cut_failed
+              alert_title: "🚨 {{ device_name }} charger did NOT switch off"
+              alert_message: >-
+                A safety cutoff fired, but the plug still reads '{{ states(charger) }}'. The device
+                may still be charging. Switch it off at the wall.
+          - action: persistent_notification.create
+            data:
+              notification_id: "{{ charger | replace('.', '_') }}_cut_failed"
+              title: "{{ alert_title }}"
+              message: "{{ alert_message }}\n\nTime: {{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
+          - choose: []
+            default: !input notify_actions
+
+      - alias: Plug is back
+        conditions:
+          - condition: trigger
+            id: reachable_again
+        sequence:
+          - action: persistent_notification.dismiss
+            data:
+              notification_id: "{{ charger | replace('.', '_') }}_unreachable"
+          - choose: []
+            default: !input recovered_actions
+          # A cut sent while the plug was offline never arrived.
+          - condition: template
+            value_template: >-
+              {{ is_state(charger, 'on')
+                 and helpers | select('is_state', 'on') | list | count > 0 }}
+          - variables:
+              alert_kind: back_still_on
+              alert_title: "🚨 {{ device_name }} charger is back online and still ON"
+              alert_message: >-
+                The plug has reconnected and is on, even though a safety cutoff is active.
+                Switch it off now.
+          - action: persistent_notification.create
+            data:
+              notification_id: "{{ charger | replace('.', '_') }}_cut_failed"
+              title: "{{ alert_title }}"
+              message: "{{ alert_message }}\n\nTime: {{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
+          - choose: []
+            default: !input notify_actions
+
+      - alias: Home Assistant restarted and the plug has not come back
+        conditions:
+          - condition: trigger
+            id: ha_start
+        sequence:
+          - delay:
+              minutes: !input unreachable_minutes
+          - condition: template
+            value_template: "{{ states(charger) not in ['on', 'off'] }}"
+          - variables:
+              alert_kind: unreachable
+              alert_title: "⚠️ {{ device_name }} charger plug unreachable"
+              alert_message: >-
+                Home Assistant restarted and still can't reach this plug, so it may be on and
+                charging. Safety cutoffs can't switch it off. {{ failsafe_note }}
+                Check it at the wall.
+          - action: persistent_notification.create
+            data:
+              notification_id: "{{ charger | replace('.', '_') }}_unreachable"
+              title: "{{ alert_title }}"
+              message: "{{ alert_message }}\n\nTime: {{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
+          - choose: []
+            default: !input notify_actions

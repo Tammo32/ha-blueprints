@@ -1,0 +1,96 @@
+blueprint:
+  name: Offline watchdog for labelled entities
+  description: >-
+    Put a label such as "Critical sensors" on the entities you can't afford to lose, and
+    get one alert when any of them has been unavailable for a while. Label another entity
+    later and it's covered automatically, with no automation to edit.
+
+
+    It only acts when the list of offline entities **changes**, so you aren't nagged. When
+    everything is back, it runs the recovery actions.
+
+
+    **Setup:** create a *Text* helper with a maximum length of **255**. It remembers what
+    has already been reported, so a restart doesn't repeat alerts. With a lot of entities
+    offline at once the remembered list is cut at 255 characters.
+  domain: automation
+  author: Tammo32
+  source_url: https://github.com/Tammo32/ha-blueprints/blob/main/blueprints/automation/labelled_sensors_watchdog.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    watched_label:
+      name: Label to watch
+      selector:
+        label: {}
+    reported_helper:
+      name: Already reported (input_text, max length 255)
+      selector:
+        entity:
+          domain: input_text
+    offline_minutes:
+      name: Offline for at least
+      default: 30
+      selector:
+        number: { min: 5, max: 1440, step: 5, unit_of_measurement: min, mode: box }
+    notify_actions:
+      name: Notification actions
+      description: >-
+        Variables: `alert_title`, `alert_message`, `offline` (list of entity IDs),
+        `alert_quiet` (true when nothing new went offline, only a partial recovery).
+      selector:
+        action: {}
+    recovered_actions:
+      name: Everything is back (optional)
+      description: For example, clear the notification from your phone.
+      default: []
+      selector:
+        action: {}
+
+mode: single
+max_exceeded: silent
+
+trigger_variables:
+  watched_label: !input watched_label
+  reported: !input reported_helper
+  offline_minutes: !input offline_minutes
+
+triggers:
+  - trigger: time_pattern
+    minutes: "/5"
+
+variables:
+  offline: >-
+    {% set ns = namespace(o=[]) %}
+    {% for e in label_entities(watched_label) | sort %}
+      {% set s = states[e] %}
+      {% if s is not none and s.state in ['unavailable', 'unknown']
+            and (now() - s.last_changed).total_seconds() > offline_minutes * 60 %}
+        {% set ns.o = ns.o + [e] %}
+      {% endif %}
+    {% endfor %}
+    {{ ns.o }}
+  previous: "{{ states(reported) if states(reported) not in ['unknown', 'unavailable'] else '' }}"
+
+conditions:
+  - condition: template
+    value_template: "{{ (offline | join(','))[:255] != previous }}"
+
+actions:
+  - variables:
+      alert_quiet: "{{ offline | reject('in', previous.split(',')) | list | count == 0 }}"
+      alert_title: "⚠️ {{ offline | count }} watched {{ 'entity' if offline | count == 1 else 'entities' }} offline"
+      alert_message: >-
+        Unavailable for {{ offline_minutes }}+ min:
+        {% for e in offline %}{{ state_attr(e, 'friendly_name') or e }}{{ ', ' if not loop.last }}{% endfor %}
+  - action: input_text.set_value
+    target:
+      entity_id: !input reported_helper
+    data:
+      value: "{{ (offline | join(','))[:255] }}"
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: "{{ offline | count > 0 }}"
+        sequence: !input notify_actions
+    default: !input recovered_actions

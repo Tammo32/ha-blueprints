@@ -1,0 +1,107 @@
+blueprint:
+  name: TV phantom cast catcher (Google TV / Chromecast)
+  description: >-
+    Catches apps that start playing, or load a paused session, on a Google TV or Chromecast
+    while the TV itself is asleep. It logs what was playing, pauses it, closes the app,
+    checks that worked and tells you.
+
+
+    It waits before acting, so a real cast that wakes the TV is left alone. Some built-in
+    apps ignore a "stop" command, so this uses pause followed by the Cast integration's
+    turn off, which closes the app without powering the TV.
+
+
+    You need two entities for the same TV: the **Google Cast** media player, and something
+    that shows whether the TV is really awake, such as the *Android TV Remote* remote.
+  domain: automation
+  author: Tammo32
+  source_url: https://github.com/Tammo32/ha-blueprints/blob/main/blueprints/automation/tv_phantom_cast_catcher.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    tv_name:
+      name: TV name
+      default: "TV"
+      selector:
+        text: {}
+    cast_player:
+      name: Google Cast media player
+      selector:
+        entity:
+          domain: media_player
+          integration: cast
+    tv_power:
+      name: Entity that is off while the TV is asleep
+      selector:
+        entity:
+          domain: [remote, media_player, binary_sensor, switch]
+    wait_seconds:
+      name: Wait before acting
+      description: Gives a real cast time to wake the TV.
+      default: 30
+      selector:
+        number: { min: 5, max: 300, step: 5, unit_of_measurement: s, mode: box }
+    notify_actions:
+      name: Notification actions (optional)
+      description: "Variables: `alert_title`, `alert_message`, `cleared` (true if the app closed)."
+      default: []
+      selector:
+        action: {}
+
+mode: single
+max_exceeded: silent
+
+variables:
+  tv_name: !input tv_name
+  player: !input cast_player
+
+triggers:
+  - trigger: state
+    entity_id: !input cast_player
+    to: "playing"
+    for:
+      seconds: !input wait_seconds
+  - trigger: state
+    entity_id: !input cast_player
+    to: "paused"
+    for:
+      seconds: !input wait_seconds
+
+conditions:
+  - condition: state
+    entity_id: !input tv_power
+    state: "off"
+
+actions:
+  # Read these first: they disappear once the app closes.
+  - variables:
+      cast_state: "{{ states(player) }}"
+      cast_app: "{{ state_attr(player, 'app_name') or 'Unknown app' }}"
+      cast_title: "{{ state_attr(player, 'media_title') or 'unknown title' }}"
+  - action: logbook.log
+    data:
+      name: "{{ tv_name }} phantom cast"
+      message: "{{ cast_state }} while the TV was asleep - {{ cast_app }}: {{ cast_title }}"
+      entity_id: "{{ player }}"
+  - action: media_player.media_pause
+    target:
+      entity_id: !input cast_player
+    continue_on_error: true
+  - delay: { seconds: 3 }
+  - action: media_player.turn_off
+    target:
+      entity_id: !input cast_player
+    continue_on_error: true
+  - wait_template: "{{ states(player) in ['off', 'idle', 'standby', 'unavailable'] }}"
+    timeout: { seconds: 20 }
+    continue_on_timeout: true
+  - variables:
+      cleared: "{{ wait.completed }}"
+  - variables:
+      alert_title: "{{ tv_name }}: phantom {{ cast_app }} {{ 'closed' if cleared else 'NOT closed' }}"
+      alert_message: >-
+        {{ cast_app }} {{ 'was playing' if cast_state == 'playing' else 'loaded a paused session' }}
+        while the TV was asleep: {{ cast_title }}.
+        {{ 'The app was closed.' if cleared else 'It is still ' ~ states(player) ~ ', so check the TV.' }}
+  - choose: []
+    default: !input notify_actions

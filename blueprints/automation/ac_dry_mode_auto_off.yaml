@@ -1,0 +1,103 @@
+blueprint:
+  name: Air conditioner dry mode auto-off
+  description: >-
+    Dry mode is easy to start and easy to forget, and it keeps cooling the room. This turns
+    the air conditioner off once the room reaches your target humidity, if the room gets too
+    cool, or after a maximum run time. It only acts while the unit is in dry mode.
+
+
+    The humidity and temperature rules act when a reading **drops past** the limit. If the
+    room is already below the limit when you start dry mode, the maximum run time applies.
+  domain: automation
+  author: Tammo32
+  source_url: https://github.com/Tammo32/ha-blueprints/blob/main/blueprints/automation/ac_dry_mode_auto_off.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    ac:
+      name: Air conditioner
+      description: Must support the "dry" mode.
+      selector:
+        entity:
+          domain: climate
+    humidity_sensor:
+      name: Room humidity sensor
+      selector:
+        entity:
+          domain: sensor
+          device_class: humidity
+    temperature_sensor:
+      name: Room temperature sensor
+      selector:
+        entity:
+          domain: sensor
+          device_class: temperature
+    target_humidity:
+      name: Stop when humidity drops below
+      default: 60
+      selector:
+        number: { min: 30, max: 80, step: 0.5, unit_of_measurement: "%", mode: box }
+    min_temperature:
+      name: Stop when the room drops below
+      description: In your temperature sensor's own unit.
+      default: 22
+      selector:
+        number: { min: 10, max: 90, step: 0.5, mode: box }
+    max_hours:
+      name: Maximum run time
+      default: 2
+      selector:
+        number: { min: 0.5, max: 12, step: 0.5, unit_of_measurement: h, mode: box }
+    notify_actions:
+      name: Notification actions (optional)
+      description: "Variables: `alert_title`, `alert_message`, `reason` (dry_enough / too_cool / time_cap)."
+      default: []
+      selector:
+        action: {}
+
+mode: single
+
+variables:
+  humidity: !input humidity_sensor
+  temperature: !input temperature_sensor
+  max_hours: !input max_hours
+
+triggers:
+  - trigger: numeric_state
+    entity_id: !input humidity_sensor
+    below: !input target_humidity
+    for: { minutes: 5 }
+    id: dry_enough
+  - trigger: numeric_state
+    entity_id: !input temperature_sensor
+    below: !input min_temperature
+    for: { minutes: 5 }
+    id: too_cool
+  - trigger: state
+    entity_id: !input ac
+    to: "dry"
+    for:
+      hours: !input max_hours
+    id: time_cap
+
+conditions:
+  - condition: state
+    entity_id: !input ac
+    state: "dry"
+
+actions:
+  - action: climate.set_hvac_mode
+    target:
+      entity_id: !input ac
+    data:
+      hvac_mode: "off"
+  - variables:
+      reason: "{{ trigger.id }}"
+      alert_title: "Dry mode finished"
+      alert_message: >-
+        {% if trigger.id == 'dry_enough' %}Reached the target humidity.
+        {% elif trigger.id == 'too_cool' %}Stopped early because the room was getting cool.
+        {% else %}Stopped after {{ max_hours }} h.{% endif %}
+        The room is now {{ states(humidity) }}% and {{ states(temperature) }}{{ state_attr(temperature, 'unit_of_measurement') or '' }}.
+  - choose: []
+    default: !input notify_actions

@@ -1,0 +1,128 @@
+blueprint:
+  name: Backup size & health alert
+  description: >-
+    Stays silent while Home Assistant's automatic backups are healthy, and tells you when
+    they aren't.
+
+
+    **Too old:** a daily check that the last successful automatic backup is recent enough.
+
+    **Sudden growth:** a backup is much bigger than the one before. That usually means the
+    recorder database has ballooned, or something large is being swept in.
+
+
+    Uses the sensors from Home Assistant's own Backup integration.
+  domain: automation
+  author: Tammo32
+  source_url: https://github.com/Tammo32/ha-blueprints/blob/main/blueprints/automation/backup_health_alert.yaml
+  homeassistant:
+    min_version: "2026.11.0"   # the backup size sensor
+  input:
+    last_backup_sensor:
+      name: Last successful automatic backup
+      selector:
+        entity:
+          domain: sensor
+          integration: backup
+          device_class: timestamp
+    size_sensor:
+      name: Last successful automatic backup size
+      selector:
+        entity:
+          domain: sensor
+          integration: backup
+          device_class: data_size
+    check_time:
+      name: Daily check at
+      description: Pick a time after your scheduled backup has finished.
+      default: "08:15:00"
+      selector:
+        time: {}
+    max_age_hours:
+      name: Alert when the last backup is older than
+      description: 26 h suits daily backups.
+      default: 26
+      selector:
+        number: { min: 2, max: 800, step: 1, unit_of_measurement: h, mode: box }
+    growth_percent:
+      name: Alert when a backup grows by more than
+      default: 20
+      selector:
+        number: { min: 5, max: 500, step: 5, unit_of_measurement: "%", mode: box }
+    growth_mb:
+      name: And by at least
+      description: Stops small backups alerting on trivial changes.
+      default: 100
+      selector:
+        number: { min: 0, max: 10000, step: 10, unit_of_measurement: MB, mode: box }
+    notify_actions:
+      name: Notification actions
+      description: "Variables: `alert_title`, `alert_message`, `alert_kind` (stale / grew)."
+      selector:
+        action: {}
+
+mode: queued
+
+variables:
+  last_backup: !input last_backup_sensor
+  max_age_hours: !input max_age_hours
+  growth_percent: !input growth_percent
+  growth_mb: !input growth_mb
+
+triggers:
+  - trigger: state
+    entity_id: !input size_sensor
+    id: size
+  - trigger: time
+    at: !input check_time
+    id: stale
+
+actions:
+  - choose:
+      - alias: Backup size changed
+        conditions:
+          - condition: trigger
+            id: size
+          # Ignores restarts and unknown/unavailable.
+          - condition: template
+            value_template: >-
+              {{ trigger.from_state is not none and trigger.to_state is not none
+                 and trigger.from_state.state | is_number and trigger.to_state.state | is_number
+                 and trigger.from_state.state | float > 0 }}
+        sequence:
+          - variables:
+              old_size: "{{ trigger.from_state.state | float }}"
+              new_size: "{{ trigger.to_state.state | float }}"
+              unit: "{{ trigger.to_state.attributes.unit_of_measurement | default('') }}"
+          - condition: template
+            value_template: >-
+              {% set mb = {'TB': 1000000, 'TiB': 1048576, 'GB': 1000, 'GiB': 1024, 'MB': 1, 'MiB': 1,
+                           'kB': 0.001, 'KiB': 0.001, 'B': 0.000001}.get(unit, 1) %}
+              {{ new_size > old_size * (1 + growth_percent / 100)
+                 and (new_size - old_size) * mb >= growth_mb }}
+          - variables:
+              alert_kind: grew
+              alert_title: "💾 Backup grew {{ ((new_size / old_size - 1) * 100) | round(0) | int }}%"
+              alert_message: >-
+                The last automatic backup is {{ new_size | round(2) }} {{ unit }} (was {{ old_size | round(2) }} {{ unit }}).
+                Check the recorder database size and anything new in the backup.
+          - choose: []
+            default: !input notify_actions
+
+      - alias: Daily age check
+        conditions:
+          - condition: trigger
+            id: stale
+          - condition: template
+            value_template: >-
+              {% set t = states(last_backup) | as_datetime(none) %}
+              {{ t is not none and (now() - t).total_seconds() > max_age_hours * 3600 }}
+        sequence:
+          - variables:
+              alert_kind: stale
+              alert_title: "⚠️ No recent Home Assistant backup"
+              alert_message: >-
+                The last successful automatic backup was
+                {{ relative_time(states(last_backup) | as_datetime) }} ago.
+          - choose: []
+            default: !input notify_actions
