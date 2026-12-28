@@ -10,7 +10,7 @@ blueprint:
     **By room:** each level has a room temperature that calls for it. It only steps back
     down once the room is a little below that, so it doesn't flip back and forth.
 
-    **By forecast:** on a hot day it starts strong, and on a very hot day it goes flat out
+    **By forecast:** on a hot day it runs steady at least, and on a very hot day it goes flat out
     from the morning, because a house is easier to hold cool than to bring back down.
 
     **By outside:** in the afternoon, once it's cool outside, it drops to light.
@@ -124,6 +124,9 @@ blueprint:
             text: {}
     room_rules:
       name: Room temperatures
+      description: >-
+        The defaults suit a sensor in a room away from the air conditioner. If yours is in
+        the same room as the unit, lower the strong and flat out temperatures.
       icon: mdi:home-thermometer
       collapsed: true
       input:
@@ -134,12 +137,12 @@ blueprint:
             number: { min: 15, max: 100, step: 0.5, mode: box }
         strong_at:
           name: Strong when the room reaches
-          default: 24
+          default: 24.5
           selector:
             number: { min: 15, max: 100, step: 0.5, mode: box }
         flat_out_at:
           name: Flat out when the room reaches
-          default: 25
+          default: 27
           selector:
             number: { min: 15, max: 100, step: 0.5, mode: box }
         step_down_margin:
@@ -154,7 +157,7 @@ blueprint:
       input:
         hot_day:
           name: Hot day – forecast high of at least
-          description: Runs strong until the room is comfortably below the steady temperature, then steady at least.
+          description: Runs steady at least, and stronger when the room calls for it.
           default: 30
           selector:
             number: { min: 15, max: 130, step: 1, mode: box }
@@ -407,7 +410,6 @@ actions:
           {% set heat_to_come = hour < 12 or out is not number or out >= room - 0.5 %}
           {% set by_day = 1 if not heat_to_come
                      else 4 if peak >= very_hot_day and room >= steady_at - 1.5 - (gap if cur >= 3 else 0)
-                     else 3 if peak >= hot_day and room > steady_at - (gap if cur >= 3 else 0)
                      else 2 if peak >= hot_day else 1 %}
           {% set w = [by_room, by_day] | max %}
           {% if w > 2 and spare is number and peak < hot_day and room < flat_out_at
