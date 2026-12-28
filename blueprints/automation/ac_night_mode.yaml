@@ -1,0 +1,475 @@
+blueprint:
+  name: Air conditioner night mode
+  description: >-
+    Cools the bedroom for the night, eases off as it gets there, then switches the air
+    conditioner off once the bedroom **and** outside are cool. It goes by the bedroom, not
+    the room the unit is in, and it plans for the day ahead.
+
+
+    **Hot day coming:** the bedroom target stays the same all night. The unit comes back on
+    if the bedroom warms up again, and in the morning it starts cooling early to get ahead
+    of the heat.
+
+    **Cooler day coming:** a sleep curve lets the target rise a little towards morning.
+    Once the unit switches off, it stays off.
+
+    **No forecast:** it never switches the unit off overnight, and tells you in the morning
+    that it was left on.
+
+
+    Turn the toggle on any time before bed with the unit set to cool. It turns itself off
+    in the morning. Turning the unit off by hand, or back on while night mode has it off,
+    also ends night mode.
+
+
+    All temperatures are in your own unit. The defaults are for °C.
+  domain: automation
+  author: Tammo32
+  source_url: https://github.com/Tammo32/ha-blueprints/blob/main/blueprints/automation/ac_night_mode.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    ac:
+      name: Air conditioner
+      description: Must support the "cool" mode, a target temperature and fan modes.
+      selector:
+        entity:
+          domain: climate
+    mode_switch:
+      name: Night mode toggle (input_boolean)
+      description: A dedicated toggle helper. Turn it on for the nights you want it.
+      selector:
+        entity:
+          domain: input_boolean
+    stage_helper:
+      name: Stage helper (input_text)
+      description: >-
+        A dedicated text helper that holds the current stage (idle, cooling, eased or
+        resting). Put it on a dashboard to see what night mode is doing.
+      selector:
+        entity:
+          domain: input_text
+    bedroom_sensor:
+      name: Bedroom temperature sensor
+      selector:
+        entity:
+          domain: sensor
+          device_class: temperature
+    outdoor_sensor:
+      name: Outdoor temperature sensor
+      selector:
+        entity:
+          domain: sensor
+          device_class: temperature
+    weather:
+      name: Weather forecast
+      description: Must offer a daily forecast.
+      selector:
+        entity:
+          domain: weather
+    times:
+      name: Times
+      icon: mdi:clock-outline
+      collapsed: true
+      input:
+        start_time:
+          name: Start at
+          description: Before midnight.
+          default: "22:00:00"
+          selector:
+            time: {}
+        wake_time:
+          name: Morning start
+          description: Overnight checks stop here. Before a hot day, daytime cooling starts now.
+          default: "07:00:00"
+          selector:
+            time: {}
+        finish_time:
+          name: Finish by
+          description: After the morning start. Before a cooler day, the unit is switched off now if it's still running.
+          default: "08:00:00"
+          selector:
+            time: {}
+    targets:
+      name: Bedroom target
+      icon: mdi:bed
+      collapsed: true
+      input:
+        bed_target:
+          name: Bedroom target
+          default: 24
+          selector:
+            number: { min: 15, max: 90, step: 0.5, mode: box }
+        bed_target_late:
+          name: Bedroom target by morning
+          description: Before a cooler day only. Set it the same as the target for no sleep curve.
+          default: 25
+          selector:
+            number: { min: 15, max: 90, step: 0.5, mode: box }
+        curve_start:
+          name: Target starts rising at (hours after midnight)
+          default: 2
+          selector:
+            number: { min: 0, max: 6, step: 0.5, unit_of_measurement: h, mode: box }
+        curve_end:
+          name: Target finishes rising at (hours after midnight)
+          default: 6
+          selector:
+            number: { min: 1, max: 9, step: 0.5, unit_of_measurement: h, mode: box }
+        margin:
+          name: Margin
+          description: Eases off once the bedroom is this far above the target, and comes back on if it warms by this much.
+          default: 1
+          selector:
+            number: { min: 0.5, max: 5, step: 0.1, mode: box }
+        outside_below:
+          name: Only switch off when it's this cool outside
+          default: 23
+          selector:
+            number: { min: 5, max: 90, step: 0.5, mode: box }
+        hot_day:
+          name: Hot day – forecast high of at least
+          default: 28
+          selector:
+            number: { min: 15, max: 130, step: 1, mode: box }
+    settings:
+      name: Air conditioner settings
+      icon: mdi:fan
+      collapsed: true
+      input:
+        cool_temp:
+          name: While cooling down – temperature
+          default: 22
+          selector:
+            number: { min: 16, max: 90, step: 0.5, mode: box }
+        cool_fan:
+          name: While cooling down – fan mode
+          description: >-
+            Fan modes must be spelt the way your air conditioner lists them in its
+            `fan_modes` attribute. If the unit isn't in the bedroom, a steady fan pushes
+            more cool air there than auto does.
+          default: medium
+          selector:
+            text: {}
+        eased_temp:
+          name: Once eased off – temperature
+          default: 23
+          selector:
+            number: { min: 16, max: 90, step: 0.5, mode: box }
+        eased_fan:
+          name: Once eased off – fan mode
+          default: auto
+          selector:
+            text: {}
+        morning_temp:
+          name: Morning before a hot day – temperature
+          default: 22
+          selector:
+            number: { min: 16, max: 90, step: 0.5, mode: box }
+        morning_fan:
+          name: Morning before a hot day – fan mode
+          default: auto
+          selector:
+            text: {}
+        command_gap:
+          name: Gap between commands
+          description: Some cloud-connected units drop a command that comes straight after another.
+          default: 5
+          selector:
+            number: { min: 0, max: 30, step: 1, unit_of_measurement: s, mode: box }
+    notify_actions:
+      name: Notification actions (optional)
+      description: "Runs only if the unit is left on in the morning without a forecast, or won't switch off or start. Variables: `alert_title`, `alert_message`."
+      default: []
+      selector:
+        action: {}
+
+mode: queued
+max: 10
+trace:
+  stored_traces: 40
+
+variables:
+  ac: !input ac
+  bedroom_sensor: !input bedroom_sensor
+  outdoor_sensor: !input outdoor_sensor
+  stage_helper: !input stage_helper
+  weather: !input weather
+  bed_target: !input bed_target
+  bed_target_late: !input bed_target_late
+  curve_start: !input curve_start
+  curve_end: !input curve_end
+  margin: !input margin
+  wake_time: !input wake_time
+  outside_below: !input outside_below
+  hot_day: !input hot_day
+  cool_temp: !input cool_temp
+  cool_fan: !input cool_fan
+  eased_temp: !input eased_temp
+  eased_fan: !input eased_fan
+  morning_temp: !input morning_temp
+  morning_fan: !input morning_fan
+
+triggers:
+  - trigger: state
+    entity_id: !input mode_switch
+    to: "off"
+    id: stopped
+  - trigger: state
+    entity_id: !input mode_switch
+    from: "off"
+    to: "on"
+    id: check
+  - trigger: time_pattern
+    minutes: "/15"
+    id: check
+  - trigger: time
+    at: !input wake_time
+    id: wake
+  - trigger: time
+    at: !input finish_time
+    id: finish
+  - trigger: state
+    entity_id: !input ac
+    to: "off"
+    for: { minutes: 2 }
+    id: ac_off
+
+conditions:
+  - condition: or
+    conditions:
+      - condition: trigger
+        id: stopped
+      - condition: and
+        conditions:
+          - condition: state
+            entity_id: !input mode_switch
+            state: "on"
+          - condition: or
+            conditions:
+              - condition: trigger
+                id: [wake, finish, ac_off]
+              - condition: time
+                after: !input start_time
+                before: !input wake_time
+
+actions:
+  - if:
+      - condition: trigger
+        id: stopped
+    then:
+      - action: input_text.set_value
+        target:
+          entity_id: !input stage_helper
+        data:
+          value: idle
+      - stop: Night mode is off
+
+  - if:
+      - condition: trigger
+        id: ac_off
+    then:
+      # Turned off by hand, unless night mode switched it off itself.
+      - condition: template
+        value_template: "{{ not is_state(stage_helper, 'resting') }}"
+      - action: input_boolean.turn_off
+        target:
+          entity_id: !input mode_switch
+      - stop: The air conditioner was turned off by hand
+
+  - action: weather.get_forecasts
+    continue_on_error: true
+    target:
+      entity_id: !input weather
+    data:
+      type: daily
+    response_variable: fc
+
+  # The high for the day ahead: tomorrow before midnight, today after it. Keys in one
+  # variables block can render in any order, so anything that needs another key sits in
+  # a later step.
+  - variables:
+      day_high: >-
+        {% set want = (now() + timedelta(days=1 if now().hour >= 12 else 0)).date() %}
+        {% set days = (fc | default({}, true)).get(weather, {}).get('forecast', []) %}
+        {% set ns = namespace(t=none) %}
+        {% for d in days %}
+          {% set at = d.datetime | string | as_datetime(none) %}
+          {% if at is not none and (at | as_local).date() == want and is_number(d.get('temperature')) %}
+            {% set ns.t = d.temperature | float %}
+          {% endif %}
+        {% endfor %}
+        {{ ns.t }}
+  - variables:
+      ac_state: "{{ states(ac) }}"
+      day: "{{ 'unknown' if day_high is not number else 'hot' if day_high >= hot_day else 'cooler' }}"
+      bed: "{{ states(bedroom_sensor) | float(none) }}"
+      out: "{{ states(outdoor_sensor) | float(none) }}"
+      fan: "{{ state_attr(ac, 'fan_mode') }}"
+      late: "{{ now().hour + now().minute / 60 if now().hour < 12 else 0 }}"
+      stage: "{{ states(stage_helper) if states(stage_helper) in ['cooling', 'eased', 'resting'] else 'idle' }}"
+  # The sleep curve: the bedroom temperature to aim for right now.
+  - variables:
+      target: >-
+        {% set done = [[(late - curve_start) / ([curve_end - curve_start, 0.5] | max), 0] | max, 1] | min %}
+        {{ (bed_target + (bed_target_late - bed_target) * done) | round(1) if day == 'cooler' else bed_target }}
+
+  # What to do now. A missing reading always means wait. Before a hot day it doesn't switch
+  # off in the last hour, as it would be back on again shortly after.
+  - variables:
+      step: >-
+        {% if trigger.id == 'finish' %}
+          {{ 'finish_off' if ac_state == 'cool' and day == 'cooler' and stage != 'idle' else 'finish' }}
+        {% elif trigger.id == 'wake' %}
+          {% if stage == 'idle' or ac_state in ['heat', 'dry', 'fan_only', 'unavailable', 'unknown'] %}wait
+          {% elif day == 'hot' or (day == 'unknown' and stage == 'resting') %}morning
+          {% elif stage == 'resting' %}finish
+          {% else %}wait{% endif %}
+        {% elif stage == 'resting' %}
+          {% if ac_state in ['cool', 'heat', 'dry', 'fan_only', 'auto', 'heat_cool'] %}finish
+          {% elif ac_state == 'off' and bed is number and bed >= target + margin %}restart
+          {% else %}wait{% endif %}
+        {% elif ac_state != 'cool' %}wait
+        {% elif stage == 'idle' %}start
+        {% elif bed is number and out is number and bed <= target and out < outside_below and day != 'unknown'
+              and not (day == 'hot' and late < 12 and late > 0 and now() >= today_at(wake_time) - timedelta(hours=1)) %}rest
+        {% elif stage == 'cooling' and bed is number and bed <= target + margin %}ease
+        {% else %}wait{% endif %}
+  - variables:
+      do: "{{ step | trim }}"
+  - variables:
+      new_temp: "{{ {'start': cool_temp, 'morning': morning_temp}.get(do, eased_temp) }}"
+      new_fan: "{{ {'start': cool_fan, 'morning': morning_fan}.get(do, eased_fan) }}"
+
+  - choose:
+      - alias: Start, ease off, come back on, or cool for a hot day
+        conditions:
+          - condition: template
+            value_template: "{{ do in ['start', 'ease', 'restart', 'morning'] }}"
+        sequence:
+          - if:
+              - condition: template
+                value_template: "{{ not is_state(ac, 'cool') }}"
+            then:
+              # One retry if the command was missed.
+              - repeat:
+                  sequence:
+                    - action: climate.set_hvac_mode
+                      continue_on_error: true
+                      target:
+                        entity_id: !input ac
+                      data:
+                        hvac_mode: cool
+                    - wait_template: "{{ is_state(ac, 'cool') }}"
+                      timeout: { seconds: 60 }
+                      continue_on_timeout: true
+                  until:
+                    - condition: template
+                      value_template: "{{ is_state(ac, 'cool') or repeat.index >= 2 }}"
+              - delay:
+                  seconds: !input command_gap
+          - if:
+              - condition: template
+                value_template: "{{ is_state(ac, 'cool') }}"
+            then:
+              - action: climate.set_temperature
+                continue_on_error: true
+                target:
+                  entity_id: !input ac
+                data:
+                  temperature: "{{ new_temp }}"
+              - delay:
+                  seconds: !input command_gap
+              - action: climate.set_fan_mode
+                continue_on_error: true
+                target:
+                  entity_id: !input ac
+                data:
+                  fan_mode: "{{ new_fan }}"
+              - action: input_text.set_value
+                target:
+                  entity_id: !input stage_helper
+                data:
+                  value: "{{ 'cooling' if do == 'start' else 'eased' }}"
+            else:
+              # Overnight the stage stays as it was, so the next check tries again.
+              - condition: template
+                value_template: "{{ do == 'morning' }}"
+              - variables:
+                  alert_title: "Night mode couldn't start the air conditioner"
+                  alert_message: "A hot day is coming, but it still isn't cooling after two tries."
+              - choose: []
+                default: !input notify_actions
+          - condition: template
+            value_template: "{{ do == 'morning' }}"
+          - action: input_boolean.turn_off
+            target:
+              entity_id: !input mode_switch
+
+      - alias: Switch off for the night, or at the finish time
+        conditions:
+          - condition: template
+            value_template: "{{ do in ['rest', 'finish_off'] }}"
+        sequence:
+          # Set first, so the switch-off isn't taken for one by hand.
+          - action: input_text.set_value
+            target:
+              entity_id: !input stage_helper
+            data:
+              value: resting
+          - repeat:
+              sequence:
+                - action: climate.set_hvac_mode
+                  continue_on_error: true
+                  target:
+                    entity_id: !input ac
+                  data:
+                    hvac_mode: "off"
+                - wait_template: "{{ is_state(ac, 'off') }}"
+                  timeout: { seconds: 60 }
+                  continue_on_timeout: true
+              until:
+                - condition: template
+                  value_template: "{{ is_state(ac, 'off') or repeat.index >= 2 }}"
+          - if:
+              - condition: template
+                value_template: "{{ not is_state(ac, 'off') and do == 'rest' }}"
+            then:
+              - action: input_text.set_value
+                target:
+                  entity_id: !input stage_helper
+                data:
+                  value: eased
+              - stop: It didn't switch off, so the next check tries again
+          - if:
+              - condition: template
+                value_template: "{{ not is_state(ac, 'off') }}"
+            then:
+              - variables:
+                  alert_title: "The air conditioner is still on"
+                  alert_message: "Night mode tried to switch it off this morning, but it didn't respond."
+              - choose: []
+                default: !input notify_actions
+          - condition: template
+            value_template: "{{ do == 'finish_off' or day == 'cooler' }}"
+          - action: input_boolean.turn_off
+            target:
+              entity_id: !input mode_switch
+
+      - alias: Night mode is over
+        conditions:
+          - condition: template
+            value_template: "{{ do == 'finish' }}"
+        sequence:
+          - if:
+              - condition: template
+                value_template: "{{ trigger.id == 'finish' and ac_state == 'cool' and day == 'unknown' and stage != 'idle' }}"
+            then:
+              - variables:
+                  alert_title: "Air conditioner left on this morning"
+                  alert_message: "Night mode couldn't get today's forecast, so it left the air conditioner running."
+              - choose: []
+                default: !input notify_actions
+          - action: input_boolean.turn_off
+            target:
+              entity_id: !input mode_switch
