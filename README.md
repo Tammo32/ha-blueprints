@@ -152,7 +152,7 @@ Turns the air conditioner off once the room reaches your target humidity, gets t
 
 Turn a toggle on and it looks after the air conditioner until evening. Every 15 minutes it picks one of four levels (light, steady, strong or flat out) from the room temperature, today's forecast and the temperature outside. On very hot days it goes flat out from the morning, because a house is easier to hold cool than to bring back down. If anyone changes the air conditioner by hand, day mode ends and leaves it to them.
 
-Optional extras: gentler on milder days while chosen people are home, light when nobody is home, and no high fan on milder days without spare solar.
+Optional extras: gentler on milder days while chosen people are home, light when nobody is home, and a spare solar sensor, which steps it up early on hot days and keeps it off high fan on milder days without enough sun.
 
 **Setup:** create a **Toggle** helper to switch it on and off, and a **Text** helper to hold the level. Check that the fan modes under **Levels** are spelt the way your air conditioner lists them. The defaults are for °C, so change the temperatures if you use °F.
 

@@ -16,7 +16,8 @@ blueprint:
     **By outside:** in the afternoon, once it's cool outside, it drops to light.
 
     **Optional:** gentler on milder days while someone you choose is home, light when
-    nobody is home, and no high fan on milder days without spare solar.
+    nobody is home, and spare solar: it steps up early on hot days when there's plenty, and
+    keeps off high fan on milder days when there isn't.
 
 
     It ends at your chosen time, or as soon as anyone changes the air conditioner by hand,
@@ -205,9 +206,9 @@ blueprint:
         solar_sensor:
           name: Spare solar sensor (W)
           description: >-
-            Power you're exporting, ideally averaged over half an hour. Below the hot-day
-            forecast, strong and flat out then need spare solar, unless the room is already
-            at the flat out temperature.
+            Power left over after the house, ideally averaged over 30 minutes. On hot days,
+            plenty of it steps day mode up to strong early. Below the hot day forecast,
+            strong and flat out need it, unless the room is already at the flat out temperature.
           default: ""
           selector:
             entity:
@@ -401,6 +402,7 @@ actions:
         {% set names = ['checking', 'light', 'steady', 'strong', 'flat out'] %}
         {% set cur = names.index(level) if level in names else 0 %}
         {% set gap = step_down_margin | float %}
+        {% set sunny = spare is number and spare >= (solar_keep if cur >= 3 else solar_start) %}
         {% if room is not number %}
           {% set w = cur if cur else 2 %}
         {% else %}
@@ -410,10 +412,10 @@ actions:
           {% set heat_to_come = hour < 12 or out is not number or out >= room - 0.5 %}
           {% set by_day = 1 if not heat_to_come
                      else 4 if peak >= very_hot_day and room >= steady_at - 1.5 - (gap if cur >= 3 else 0)
+                     else 3 if peak >= hot_day and sunny and room >= steady_at - 1 - (gap if cur >= 3 else 0)
                      else 2 if peak >= hot_day else 1 %}
           {% set w = [by_room, by_day] | max %}
-          {% if w > 2 and spare is number and peak < hot_day and room < flat_out_at
-                and spare < (solar_keep if cur >= 3 else solar_start) %}
+          {% if w > 2 and spare is number and not sunny and peak < hot_day and room < flat_out_at %}
             {% set w = 2 %}
           {% endif %}
           {% if hour >= 12 and out is number and out <= cool_outside and out <= room - 1.5 %}
