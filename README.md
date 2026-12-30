@@ -162,7 +162,7 @@ Optional extras: gentler on milder days while chosen people are home, light when
 
 [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FTammo32%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fac_night_mode.yaml)
 
-Goes by the bedroom's temperature, not the room the unit is in. It cools, eases off as the bedroom nears your target, then switches off once the bedroom and outside are both cool. Before a hot day it holds the target all night and starts cooling early in the morning. Before a cooler day the target rises a little towards morning, and once the unit is off it stays off.
+Goes by the bedroom's temperature, not the room the unit is in. It cools, eases off as the bedroom nears your target, then switches off once the bedroom and outside are both cool. Before a hot day it holds the target all night and starts cooling early in the morning. Before a cooler day the target rises a little towards morning, and once the unit is off it stays off. If a cool change has already come through (20°C or less outside by default), it switches off straight away.
 
 **Setup:** create a **Toggle** helper to switch it on and off, and a **Text** helper to hold the stage. Turn the toggle on before bed with the air conditioner set to cool. It turns itself off in the morning. If you use day mode as well, give each its own helpers and set day mode to end before night mode starts.
 

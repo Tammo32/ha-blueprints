@@ -11,7 +11,8 @@ blueprint:
     of the heat.
 
     **Cooler day coming:** a sleep curve lets the target rise a little towards morning.
-    Once the unit switches off, it stays off.
+    Once the unit switches off, it stays off. After a cool change it switches off straight
+    away and lets the house cool by itself.
 
     **No forecast:** it never switches the unit off overnight, and tells you in the morning
     that it was left on.
@@ -127,6 +128,21 @@ blueprint:
           default: 23
           selector:
             number: { min: 5, max: 90, step: 0.5, mode: box }
+        cool_change_outside:
+          name: Cool change – outside at or below
+          description: >-
+            Before a cooler day, the unit is switched off straight away, before the bedroom
+            gets to its target, once it's this cool outside and the bedroom is under the
+            limit below. A house usually cools by itself on a night like that. Set it very
+            low to turn this off.
+          default: 20
+          selector:
+            number: { min: -20, max: 90, step: 0.5, mode: box }
+        cool_change_bed:
+          name: Cool change – bedroom at or below
+          default: 27
+          selector:
+            number: { min: 15, max: 90, step: 0.5, mode: box }
         hot_day:
           name: Hot day – forecast high of at least
           default: 28
@@ -202,6 +218,8 @@ variables:
   margin: !input margin
   wake_time: !input wake_time
   outside_below: !input outside_below
+  cool_change_outside: !input cool_change_outside
+  cool_change_bed: !input cool_change_bed
   hot_day: !input hot_day
   cool_temp: !input cool_temp
   cool_fan: !input cool_fan
@@ -330,6 +348,8 @@ actions:
           {% elif ac_state == 'off' and bed is number and bed >= target + margin %}restart
           {% else %}wait{% endif %}
         {% elif ac_state != 'cool' %}wait
+        {% elif day == 'cooler' and bed is number and out is number
+              and out <= cool_change_outside and bed <= cool_change_bed %}rest
         {% elif stage == 'idle' %}start
         {% elif bed is number and out is number and bed <= target and out < outside_below and day != 'unknown'
               and not (day == 'hot' and late < 12 and late > 0 and now() >= today_at(wake_time) - timedelta(hours=1)) %}rest
