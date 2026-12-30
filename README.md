@@ -15,6 +15,8 @@ Automation blueprints taken from a working Home Assistant setup and generalised 
 | [Offline watchdog for labelled entities](#offline-watchdog-for-labelled-entities) | One alert when anything with your chosen label goes offline |
 | [Backup size & health alert](#backup-size--health-alert) | Warns when automatic backups stop or suddenly balloon |
 | [Air conditioner dry mode auto-off](#air-conditioner-dry-mode-auto-off) | Stops dry mode at a target humidity, a minimum temperature or a time limit |
+| [Air conditioner day mode](#air-conditioner-day-mode) | Works an air conditioner harder or gentler through a warm day, by room temperature and forecast |
+| [Air conditioner night mode](#air-conditioner-night-mode) | Cools the bedroom, eases off, then switches off once it's cool, planning for the day ahead |
 | [TV phantom cast catcher](#tv-phantom-cast-catcher) | Closes apps that start playing on a Google TV while it's asleep |
 
 Every blueprint takes **notification actions** as an input, so alerts go wherever you like (a phone notify service, Telegram, a TTS speaker and so on). Each one makes ready-made `alert_title` / `alert_message` variables available to those actions.
@@ -141,6 +143,28 @@ Silent while automatic backups are healthy. Alerts when the last successful one 
 [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FTammo32%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fac_dry_mode_auto_off.yaml)
 
 Turns the air conditioner off once the room reaches your target humidity, gets too cool, or the maximum run time is up. It only acts while the unit is in dry mode. If the room is already below your limits when dry mode starts, the maximum run time is what stops it.
+
+---
+
+## Air conditioner day mode
+
+[![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FTammo32%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fac_day_mode.yaml)
+
+Turn a toggle on and it looks after the air conditioner until evening. Every 15 minutes it picks one of four levels (light, steady, strong or flat out) from the room temperature, today's forecast and the temperature outside. On very hot days it goes flat out from the morning, because a house is easier to hold cool than to bring back down. If anyone changes the air conditioner by hand, day mode ends and leaves it to them.
+
+Optional extras: gentler on milder days while chosen people are home, light when nobody is home, and a spare solar sensor, which steps it up early on hot days and keeps it off high fan on milder days without enough sun.
+
+**Setup:** create a **Toggle** helper to switch it on and off, and a **Text** helper to hold the level. Check that the fan modes under **Levels** are spelt the way your air conditioner lists them. The defaults are for °C, so change the temperatures if you use °F.
+
+---
+
+## Air conditioner night mode
+
+[![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FTammo32%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fac_night_mode.yaml)
+
+Goes by the bedroom's temperature, not the room the unit is in. It cools, eases off as the bedroom nears your target, then switches off once the bedroom and outside are both cool. Before a hot day it holds the target all night and starts cooling early in the morning. Before a cooler day the target rises a little towards morning, and once the unit is off it stays off. If a cool change has already come through (20°C or less outside by default), it switches off straight away.
+
+**Setup:** create a **Toggle** helper to switch it on and off, and a **Text** helper to hold the stage. Turn the toggle on before bed with the air conditioner set to cool. It turns itself off in the morning. If you use day mode as well, give each its own helpers and set day mode to end before night mode starts.
 
 ---
 

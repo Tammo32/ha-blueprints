@@ -1,0 +1,558 @@
+blueprint:
+  name: Air conditioner day mode
+  description: >-
+    Looks after one air conditioner through a warm day. Turn a toggle on and, every
+    15 minutes, it picks one of four levels: **light**, **steady**, **strong** or
+    **flat out**. It works harder when the room is warm or a hot day is coming, and eases
+    off once the house is coping.
+
+
+    **By room:** each level has a room temperature that calls for it. It only steps back
+    down once the room is a little below that, so it doesn't flip back and forth.
+
+    **By forecast:** on a hot day it runs steady at least, and on a very hot day it goes flat out
+    from the morning, because a house is easier to hold cool than to bring back down.
+
+    **By outside:** in the afternoon, once it's cool outside, it drops to light.
+
+    **Optional:** gentler on milder days while someone you choose is home, light when
+    nobody is home, and spare solar: it steps up early on hot days when there's plenty, and
+    keeps off high fan on milder days when there isn't.
+
+
+    It ends at your chosen time, or as soon as anyone changes the air conditioner by hand,
+    so you never have to fight it. Turning the toggle off leaves the air conditioner as
+    it is.
+
+
+    All temperatures are in your own unit. The defaults are for °C.
+  domain: automation
+  author: Tammo32
+  source_url: https://github.com/Tammo32/ha-blueprints/blob/main/blueprints/automation/ac_day_mode.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    ac:
+      name: Air conditioner
+      description: Must support the "cool" mode, a target temperature and fan modes.
+      selector:
+        entity:
+          domain: climate
+    mode_switch:
+      name: Day mode toggle (input_boolean)
+      description: A dedicated toggle helper. Turning it on starts day mode.
+      selector:
+        entity:
+          domain: input_boolean
+    level_helper:
+      name: Level helper (input_text)
+      description: >-
+        A dedicated text helper that holds the current level (off, checking, light, steady,
+        strong or flat out). Put it on a dashboard to see what day mode is doing.
+      selector:
+        entity:
+          domain: input_text
+    room_sensor:
+      name: Room temperature sensor
+      description: The room to go by. A warmer room away from the unit works better than one right beside it.
+      selector:
+        entity:
+          domain: sensor
+          device_class: temperature
+    outdoor_sensor:
+      name: Outdoor temperature sensor
+      selector:
+        entity:
+          domain: sensor
+          device_class: temperature
+    weather:
+      name: Weather forecast
+      description: Must offer a daily forecast.
+      selector:
+        entity:
+          domain: weather
+    end_time:
+      name: End at
+      description: Before midnight. Strong and flat out are eased back to steady at this time.
+      default: "21:55:00"
+      selector:
+        time: {}
+    levels:
+      name: Levels
+      icon: mdi:fan
+      collapsed: true
+      input:
+        light_temp:
+          name: Light – temperature
+          default: 23
+          selector:
+            number: { min: 16, max: 90, step: 0.5, mode: box }
+        light_fan:
+          name: Light – fan mode
+          description: Fan modes must be spelt the way your air conditioner lists them in its `fan_modes` attribute.
+          default: auto
+          selector:
+            text: {}
+        steady_temp:
+          name: Steady – temperature
+          default: 22
+          selector:
+            number: { min: 16, max: 90, step: 0.5, mode: box }
+        steady_fan:
+          name: Steady – fan mode
+          default: auto
+          selector:
+            text: {}
+        strong_temp:
+          name: Strong – temperature
+          default: 21
+          selector:
+            number: { min: 16, max: 90, step: 0.5, mode: box }
+        strong_fan:
+          name: Strong – fan mode
+          default: high
+          selector:
+            text: {}
+        flat_out_temp:
+          name: Flat out – temperature
+          default: 20
+          selector:
+            number: { min: 16, max: 90, step: 0.5, mode: box }
+        flat_out_fan:
+          name: Flat out – fan mode
+          default: high
+          selector:
+            text: {}
+    room_rules:
+      name: Room temperatures
+      description: >-
+        The defaults suit a sensor in a room away from the air conditioner. If yours is in
+        the same room as the unit, lower the strong and flat out temperatures.
+      icon: mdi:home-thermometer
+      collapsed: true
+      input:
+        steady_at:
+          name: Steady when the room reaches
+          default: 23
+          selector:
+            number: { min: 15, max: 100, step: 0.5, mode: box }
+        strong_at:
+          name: Strong when the room reaches
+          default: 24.5
+          selector:
+            number: { min: 15, max: 100, step: 0.5, mode: box }
+        flat_out_at:
+          name: Flat out when the room reaches
+          default: 27
+          selector:
+            number: { min: 15, max: 100, step: 0.5, mode: box }
+        step_down_margin:
+          name: Step back down once the room is below that by
+          default: 0.5
+          selector:
+            number: { min: 0, max: 5, step: 0.1, mode: box }
+    forecast_rules:
+      name: Hot days
+      icon: mdi:weather-sunny-alert
+      collapsed: true
+      input:
+        hot_day:
+          name: Hot day – forecast high of at least
+          description: Runs steady at least, and stronger when the room calls for it.
+          default: 30
+          selector:
+            number: { min: 15, max: 130, step: 1, mode: box }
+        very_hot_day:
+          name: Very hot day – forecast high of at least
+          description: Runs flat out from the morning.
+          default: 35
+          selector:
+            number: { min: 15, max: 130, step: 1, mode: box }
+        cool_outside:
+          name: Drop to light once it's this cool outside
+          description: Afternoon and evening only, and only while it's also cooler outside than in.
+          default: 24
+          selector:
+            number: { min: 10, max: 100, step: 0.5, mode: box }
+        high_helper:
+          name: Day's high helper (input_number, optional)
+          description: >-
+            Some weather services drop today's high in the evening. With this number helper,
+            a hot day still counts as hot until day mode ends. Give it a range that covers
+            your hottest days.
+          default: ""
+          selector:
+            entity:
+              domain: input_number
+    optional:
+      name: Optional checks
+      icon: mdi:tune
+      collapsed: true
+      input:
+        gentle_people:
+          name: Be gentle while these people are home
+          description: Steady at most while any of them is home, unless it's a hot day.
+          default: []
+          selector:
+            entity:
+              domain: person
+              multiple: true
+        light_when_empty:
+          name: Drop to light when nobody is home
+          description: Uses the number of people in your Home zone. Turn this off if you don't track anyone.
+          default: false
+          selector:
+            boolean: {}
+        solar_sensor:
+          name: Spare solar sensor (W)
+          description: >-
+            Power left over after the house, ideally averaged over 30 minutes. On hot days,
+            plenty of it steps day mode up to strong early. Below the hot day forecast,
+            strong and flat out need it, unless the room is already at the flat out temperature.
+          default: ""
+          selector:
+            entity:
+              domain: sensor
+              device_class: power
+        solar_start:
+          name: Spare solar needed to step up
+          default: 1000
+          selector:
+            number: { min: 0, max: 20000, step: 50, unit_of_measurement: W, mode: box }
+        solar_keep:
+          name: Spare solar needed to stay there
+          default: 200
+          selector:
+            number: { min: 0, max: 20000, step: 50, unit_of_measurement: W, mode: box }
+        command_gap:
+          name: Gap between commands
+          description: Some cloud-connected units drop a command that comes straight after another.
+          default: 5
+          selector:
+            number: { min: 0, max: 30, step: 1, unit_of_measurement: s, mode: box }
+        notify_actions:
+          name: Notification actions
+          description: "Runs only if the air conditioner won't start. Variables: `alert_title`, `alert_message`."
+          default: []
+          selector:
+            action: {}
+
+mode: queued
+max: 10
+trace:
+  stored_traces: 40
+
+variables:
+  ac: !input ac
+  mode_switch: !input mode_switch
+  level_helper: !input level_helper
+  room_sensor: !input room_sensor
+  outdoor_sensor: !input outdoor_sensor
+  weather: !input weather
+  end_time: !input end_time
+  light_temp: !input light_temp
+  light_fan: !input light_fan
+  steady_temp: !input steady_temp
+  steady_fan: !input steady_fan
+  strong_temp: !input strong_temp
+  strong_fan: !input strong_fan
+  flat_out_temp: !input flat_out_temp
+  flat_out_fan: !input flat_out_fan
+  steady_at: !input steady_at
+  strong_at: !input strong_at
+  flat_out_at: !input flat_out_at
+  step_down_margin: !input step_down_margin
+  hot_day: !input hot_day
+  very_hot_day: !input very_hot_day
+  cool_outside: !input cool_outside
+  high_helper: !input high_helper
+  gentle_people: !input gentle_people
+  light_when_empty: !input light_when_empty
+  solar_sensor: !input solar_sensor
+  solar_start: !input solar_start
+  solar_keep: !input solar_keep
+
+triggers:
+  - trigger: state
+    entity_id: !input mode_switch
+    from: "off"
+    to: "on"
+    id: start
+  - trigger: state
+    entity_id: !input mode_switch
+    to: "off"
+    id: stopped
+  - trigger: time_pattern
+    minutes: "/15"
+    id: check
+  - trigger: state
+    entity_id: !input gentle_people
+    to: home
+    id: check
+  # Two minutes, so a brief stale reading isn't taken for a change by hand.
+  - trigger: state
+    entity_id: !input ac
+    to: "off"
+    for: { minutes: 2 }
+    id: ac_off
+  - trigger: state
+    entity_id: !input ac
+    attribute: temperature
+    for: { minutes: 2 }
+    id: check
+  - trigger: state
+    entity_id: !input ac
+    attribute: fan_mode
+    for: { minutes: 2 }
+    id: check
+  - trigger: time
+    at: !input end_time
+    id: end
+
+conditions:
+  - condition: or
+    conditions:
+      - condition: trigger
+        id: stopped
+      - condition: state
+        entity_id: !input mode_switch
+        state: "on"
+
+actions:
+  - if:
+      - condition: trigger
+        id: stopped
+    then:
+      - action: input_text.set_value
+        target:
+          entity_id: !input level_helper
+        data:
+          value: "off"
+      - stop: Day mode is off
+
+  - if:
+      - condition: trigger
+        id: start
+    then:
+      - action: input_text.set_value
+        target:
+          entity_id: !input level_helper
+        data:
+          value: checking
+
+  - action: weather.get_forecasts
+    continue_on_error: true
+    target:
+      entity_id: !input weather
+    data:
+      type: daily
+    response_variable: fc
+
+  # Today's high, or none. Keys in one variables block can render in any order, so
+  # anything that needs another key sits in a later step.
+  - variables:
+      forecast_high: >-
+        {% set days = (fc | default({}, true)).get(weather, {}).get('forecast', []) %}
+        {% set ns = namespace(t=none) %}
+        {% for d in days %}
+          {% set at = d.datetime | string | as_datetime(none) %}
+          {% if at is not none and (at | as_local).date() == now().date() and is_number(d.get('temperature')) %}
+            {% set ns.t = d.temperature | float %}
+          {% endif %}
+        {% endfor %}
+        {{ ns.t }}
+      out: "{{ states(outdoor_sensor) | float(none) }}"
+      remembered: >-
+        {{ states(high_helper) | float(0) if high_helper and trigger.id != 'start' else 0 }}
+  - variables:
+      # How hot the day is or has been.
+      peak: >-
+        {{ [forecast_high if forecast_high is number else 0, out if out is number else 0, remembered] | max | round(1) }}
+  - if:
+      - condition: template
+        value_template: "{{ high_helper != '' }}"
+    then:
+      - action: input_number.set_value
+        continue_on_error: true
+        target:
+          entity_id: "{{ high_helper }}"
+        data:
+          value: "{{ peak }}"
+
+  - variables:
+      ac_state: "{{ states(ac) }}"
+      fan: "{{ state_attr(ac, 'fan_mode') }}"
+      set_to: "{{ state_attr(ac, 'temperature') | float(none) }}"
+      level: "{{ states(level_helper) }}"
+      room: "{{ states(room_sensor) | float(none) }}"
+      hour: "{{ now().hour + now().minute / 60 }}"
+      gentle: "{{ expand(gentle_people) | selectattr('state', 'eq', 'home') | list | count > 0 }}"
+      empty: "{{ light_when_empty and states('zone.home') == '0' }}"
+      spare: "{{ states(solar_sensor) | float(0) if solar_sensor else none }}"
+      settled: "{{ (now() - (states[ac].last_updated if states[ac] else now())).total_seconds() > 20 }}"
+      temps: >-
+        {{ {'light': light_temp | float, 'steady': steady_temp | float,
+            'strong': strong_temp | float, 'flat out': flat_out_temp | float} }}
+      fans: >-
+        {{ {'light': light_fan, 'steady': steady_fan, 'strong': strong_fan, 'flat out': flat_out_fan} }}
+
+  # The level to run at.
+  - variables:
+      want: >-
+        {% set names = ['checking', 'light', 'steady', 'strong', 'flat out'] %}
+        {% set cur = names.index(level) if level in names else 0 %}
+        {% set gap = step_down_margin | float %}
+        {% set sunny = spare is number and spare >= (solar_keep if cur >= 3 else solar_start) %}
+        {% if room is not number %}
+          {% set w = cur if cur else 2 %}
+        {% else %}
+          {% set by_room = 4 if room >= flat_out_at - (gap if cur >= 4 else 0)
+                      else 3 if room >= strong_at - (gap if cur >= 3 else 0)
+                      else 2 if room >= steady_at - (gap if cur >= 2 else 0) else 1 %}
+          {% set heat_to_come = hour < 12 or out is not number or out >= room - 0.5 %}
+          {% set by_day = 1 if not heat_to_come
+                     else 4 if peak >= very_hot_day and room >= steady_at - 1.5 - (gap if cur >= 3 else 0)
+                     else 3 if peak >= hot_day and sunny and room >= steady_at - 1 - (gap if cur >= 3 else 0)
+                     else 2 if peak >= hot_day else 1 %}
+          {% set w = [by_room, by_day] | max %}
+          {% if w > 2 and spare is number and not sunny and peak < hot_day and room < flat_out_at %}
+            {% set w = 2 %}
+          {% endif %}
+          {% if hour >= 12 and out is number and out <= cool_outside and out <= room - 1.5 %}
+            {% set w = 1 %}
+          {% endif %}
+        {% endif %}
+        {% if gentle and peak < hot_day %}{% set w = [w, 2] | min %}{% endif %}
+        {{ 'light' if empty else names[w] }}
+
+  # What to do now. An air conditioner that isn't reporting always means wait.
+  - variables:
+      step: >-
+        {% if trigger.id == 'end' or now() >= today_at(end_time) or hour < 5 %}end
+        {% elif ac_state in ['unavailable', 'unknown'] %}wait
+        {% elif trigger.id == 'ac_off' and ac_state == 'off' %}taken_over
+        {% elif level not in temps %}apply
+        {% elif ac_state != 'cool' or set_to is not number
+                or (set_to - temps[level]) | abs > 0.3 or fan != fans[level] %}
+          {{ 'taken_over' if settled else 'wait' }}
+        {% elif want != level %}apply
+        {% else %}wait{% endif %}
+  - variables:
+      do: "{{ step | trim }}"
+      # At the end, strong and flat out go back to steady.
+      go_to: "{{ 'steady' if step | trim == 'end' else want | trim }}"
+
+  - choose:
+      - alias: Someone changed the air conditioner, so leave it to them
+        conditions:
+          - condition: template
+            value_template: "{{ do == 'taken_over' }}"
+        sequence:
+          - action: input_boolean.turn_off
+            target:
+              entity_id: !input mode_switch
+
+      - alias: Set the level
+        conditions:
+          - condition: template
+            value_template: >-
+              {{ do == 'apply' or (do == 'end' and ac_state == 'cool' and level in ['strong', 'flat out']) }}
+        sequence:
+          - repeat:
+              sequence:
+                - if:
+                    - condition: template
+                      value_template: "{{ not is_state(ac, 'cool') }}"
+                  then:
+                    - action: climate.set_hvac_mode
+                      continue_on_error: true
+                      target:
+                        entity_id: !input ac
+                      data:
+                        hvac_mode: cool
+                    - wait_template: "{{ is_state(ac, 'cool') }}"
+                      timeout: { seconds: 60 }
+                      continue_on_timeout: true
+                    - delay:
+                        seconds: !input command_gap
+                - if:
+                    - condition: template
+                      value_template: >-
+                        {{ is_state(ac, 'cool')
+                           and (state_attr(ac, 'temperature') | float(0) - temps[go_to]) | abs > 0.3 }}
+                  then:
+                    - action: climate.set_temperature
+                      continue_on_error: true
+                      target:
+                        entity_id: !input ac
+                      data:
+                        temperature: "{{ temps[go_to] }}"
+                    - delay:
+                        seconds: !input command_gap
+                - if:
+                    - condition: template
+                      value_template: "{{ is_state(ac, 'cool') and state_attr(ac, 'fan_mode') != fans[go_to] }}"
+                  then:
+                    - action: climate.set_fan_mode
+                      continue_on_error: true
+                      target:
+                        entity_id: !input ac
+                      data:
+                        fan_mode: "{{ fans[go_to] }}"
+                    - delay:
+                        seconds: !input command_gap
+                - wait_template: >-
+                    {{ is_state(ac, 'cool')
+                       and (state_attr(ac, 'temperature') | float(0) - temps[go_to]) | abs <= 0.3
+                       and state_attr(ac, 'fan_mode') == fans[go_to] }}
+                  timeout: { seconds: 60 }
+                  continue_on_timeout: true
+              # One retry if a command was missed.
+              until:
+                - condition: template
+                  value_template: >-
+                    {{ wait.completed or repeat.index >= 2 or is_state(mode_switch, 'off') }}
+          # Turned off meanwhile: the queued run resets the level.
+          - condition: state
+            entity_id: !input mode_switch
+            state: "on"
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: "{{ do == 'end' }}"
+                sequence:
+                  - action: input_boolean.turn_off
+                    target:
+                      entity_id: !input mode_switch
+              - conditions:
+                  - condition: state
+                    entity_id: !input ac
+                    state: "off"
+                sequence:
+                  - action: input_boolean.turn_off
+                    target:
+                      entity_id: !input mode_switch
+                  - variables:
+                      alert_title: "Day mode couldn't start the air conditioner"
+                      alert_message: "It still reports off after two tries, so day mode is off again."
+                  - choose: []
+                    default: !input notify_actions
+            default:
+              # "checking" means the settings haven't been confirmed, so the next check tries again.
+              - action: input_text.set_value
+                target:
+                  entity_id: !input level_helper
+                data:
+                  value: >-
+                    {{ go_to if is_state(ac, 'cool')
+                       and (state_attr(ac, 'temperature') | float(0) - temps[go_to]) | abs <= 0.3
+                       and state_attr(ac, 'fan_mode') == fans[go_to] else 'checking' }}
+
+      - alias: End of the day
+        conditions:
+          - condition: template
+            value_template: "{{ do == 'end' }}"
+        sequence:
+          - action: input_boolean.turn_off
+            target:
+              entity_id: !input mode_switch
